@@ -6,7 +6,9 @@
 
 ## 安装和使用
 
-「绘光测试版」使用独立包名 `com.llklkl.dreamlite.test`，可与本地构建的「绘光」并存，模型数据各自独立。**每次云端构建都使用新签名，安装新版前需卸载旧测试版。** 卸载会清除应用内的模型，建议保留模型包以便重新导入。
+「绘光测试版」使用独立包名 `com.llklkl.dreamlite.test`，可与本地构建的「绘光」并存，模型数据各自独立。**从 v1.0.2 起，测试版使用固定签名，后续更新可覆盖安装并保留已下载的模型。**
+
+从 v1.0.1 临时签名测试版首次升级时，需要先卸载旧测试版。卸载会清除应用内的模型，请提前保留下载的 `.bin` 模型包，或在安装后重新下载。
 
 1. 在 Android 10 或以上的 64 位设备上[下载并安装 APK](https://github.com/llklkl/dreamlite2-android/releases/latest/download/dreamlite2.apk)。支持 arm64-v8a 和 x86_64。首次建议预留至少 1.6 GB 可用存储，生成时另需足够的运行内存。
 2. 打开应用，通过 Wi-Fi 下载约 1.39 GB 的模型。也可以在电脑上[下载同一模型包](https://huggingface.co/Tommyksjw82/DreamLite2-mobile-android-onnx/resolve/69849c5be0a12639c27c268583a8a4fed799a6c1/DreamLite2-android-model-v1.bin)，传到手机后在应用里导入原始 `.bin` 文件，无需解压。导入时原文件和应用内的模型会各占一份空间。
@@ -29,18 +31,22 @@
 
 ### 通过 GitHub Actions 发布测试版
 
-[工作流](https://github.com/llklkl/dreamlite2-android/actions/workflows/build-apk.yml) 仅在推送 Git 标签时构建测试版并自动创建对应的 [GitHub Release](https://github.com/llklkl/dreamlite2-android/releases)。普通分支推送和拉取请求不触发构建。标签名不改变应用内的版本号，发新版前请先同步更新 `app/build.gradle` 和 `scripts/build-apk.sh` 中的版本号。
+[工作流](https://github.com/llklkl/dreamlite2-android/actions/workflows/build-apk.yml) 仅在推送 Git 标签时构建测试版并自动创建对应的 [GitHub Release](https://github.com/llklkl/dreamlite2-android/releases)。普通分支推送和拉取请求不触发构建。CI 从标签去掉开头的 `v` 得到显示版本号，使用工作流运行编号加 2 作为 Android 内部版本号。重跑同一次构建时内部版本号不变。
 
 在要构建的提交上创建并推送新标签，例如：
 
 ```sh
-git tag v1.0.2
-git push origin v1.0.2
+git tag v1.0.3
+git push origin v1.0.3
 ```
 
 发布成功后，Release 附件包含 `dreamlite2.apk` 和 `dreamlite2.apk.sha256`。将两者下载到同一目录，运行 `sha256sum -c dreamlite2.apk.sha256` 即可核验。
 
-同一标签的 Release 已发布且两个附件齐全时，重新运行工作流会保留原附件。每次构建的产物另存于 Actions 的 Artifacts 区，保留 30 天。云端签名密钥在临时运行器上生成，不读取本地签名材料。
+同一标签的 Release 已发布且两个附件齐全时，重新运行工作流会保留原附件。每次构建的产物另存于 Actions 的 Artifacts 区，保留 30 天。
+
+测试版使用独立的 CI 密钥。仓库的 Actions Secrets 分别保存 Base64 编码的 PKCS#12 密钥库（`DREAMLITE_CI_KEYSTORE_BASE64`，别名 `dreamlite`）和密码（`DREAMLITE_CI_KEYSTORE_PASSWORD`）。密钥缺失或签名证书指纹不匹配时，工作流停止发布。请单独备份密钥库和密码，避免更换签名导致用户无法覆盖升级。
+
+可通过 `apksigner verify --print-certs dreamlite2.apk` 查看证书。固定 CI 证书的 SHA-256 指纹为 `185fc5d59eff79fbe825ede9c5bec2c07ff4b98f8fcd07a27a88e148cd113afe`。
 
 ### 构建签名安装包
 

@@ -19,12 +19,18 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Build and verify test APK with an ephemeral signing key
+      - name: Build and verify test APK with the CI signing key
         shell: bash
         env:
           DREAMLITE_TEST_APK: '1'
+          CI_KEYSTORE_BASE64: ${{ secrets.DREAMLITE_CI_KEYSTORE_BASE64 }}
+          CI_KEYSTORE_PASSWORD: ${{ secrets.DREAMLITE_CI_KEYSTORE_PASSWORD }}
         run: |
           set -euo pipefail
+          # Keep credentials out of child process environments and arguments.
+          export -n CI_KEYSTORE_BASE64 CI_KEYSTORE_PASSWORD
+          : "${CI_KEYSTORE_BASE64:?Missing DREAMLITE_CI_KEYSTORE_BASE64}"
+          : "${CI_KEYSTORE_PASSWORD:?Missing DREAMLITE_CI_KEYSTORE_PASSWORD}"
           export JAVA_HOME="$JAVA_HOME_17_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
           tools="$ANDROID_HOME/build-tools/35.0.0"
@@ -32,15 +38,26 @@ jobs:
             "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0'
           fi
 
+          umask 077
           DREAMLITE_SIGNING_DIR=$(mktemp -d "$RUNNER_TEMP/dreamlite.XXXXXXXX")
           export DREAMLITE_SIGNING_DIR
           trap 'rm -rf -- "$DREAMLITE_SIGNING_DIR"' EXIT
+          printf '%s' "$CI_KEYSTORE_BASE64" | base64 --decode > "$DREAMLITE_SIGNING_DIR/dreamlite.p12"
+          printf '%s\n' "$CI_KEYSTORE_PASSWORD" > "$DREAMLITE_SIGNING_DIR/password"
+          unset CI_KEYSTORE_BASE64 CI_KEYSTORE_PASSWORD
+          # v1.0.1 had versionCode 2. Each new tag run advances the CI version.
+          export DREAMLITE_VERSION_CODE=$((GITHUB_RUN_NUMBER + 2))
+          version_name=${GITHUB_REF_NAME#v}
+          export DREAMLITE_VERSION_NAME="${version_name:-$GITHUB_REF_NAME}"
           ./scripts/build-apk.sh
 
           cd dist
           sha256sum -c dreamlite2.apk.sha256
+          expected=185fc5d59eff79fbe825ede9c5bec2c07ff4b98f8fcd07a27a88e148cd113afe
+          certs=$("$tools/apksigner" verify --print-certs dreamlite2.apk)
+          grep -Fx "Signer #1 certificate SHA-256 digest: $expected" <<< "$certs"
           manifest=$("$tools/aapt2" dump badging dreamlite2.apk)
-          grep -F "package: name='com.llklkl.dreamlite.test'" <<< "$manifest"
+          grep -F "package: name='com.llklkl.dreamlite.test' versionCode='$DREAMLITE_VERSION_CODE'" <<< "$manifest"
           grep -F "launchable-activity: name='com.llklkl.dreamlite.MainActivity'" <<< "$manifest"
 
       - id: upload
@@ -76,7 +93,7 @@ jobs:
           set -euo pipefail
           sha256sum -c dreamlite2.apk.sha256
 
-          # A rebuild signs with a new key. Never replace a published APK on retry.
+          # A retry must not replace published assets.
           existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
             jq -c --arg tag "$GITHUB_REF_NAME" '.[] | select(.tag_name == $tag)')
           if [[ -n "$existing" ]]; then
@@ -92,5 +109,5 @@ jobs:
 
           gh release create --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "绘光测试版 $GITHUB_REF_NAME" \
-            --notes "请下载 dreamlite2.apk 安装。每次构建独立签名，请先卸载旧测试版。模型需在应用中单独下载，也可导入本地模型包。" \
+            --notes "请下载 dreamlite2.apk 安装。已使用固定签名的测试版可直接覆盖升级。首次从 v1.0.1 临时签名测试版切换时，请保留模型包，再卸载旧测试版并安装新版。卸载会清除应用内的模型，之后可以导入模型包或重新下载。" \
             -- "$GITHUB_REF_NAME" dreamlite2.apk dreamlite2.apk.sha256

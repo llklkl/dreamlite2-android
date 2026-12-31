@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build a signed release APK on Linux with SDK 35 and JDK 17+.
-# Signing material is generated once. Back up .signing/ privately for updates.
+# Local builds create a key once. CI must supply its own persistent test key.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 if [[ -n "${JAVA_HOME:-}" ]]; then export PATH="$JAVA_HOME/bin:$PATH"; fi
@@ -15,11 +15,19 @@ fi
 
 src=app/src/main
 pkg=com.llklkl.dreamlite
-if [[ ${DREAMLITE_TEST_APK:-0} == 1 ]]; then
-    # The CI variant must never fall back to the release signing key.
-    signing=${DREAMLITE_SIGNING_DIR:?Set DREAMLITE_SIGNING_DIR to a temporary directory for test builds}
-    if [[ -e "$signing/dreamlite.p12" || -e "$signing/password" ]]; then
-        echo 'Test builds require a fresh signing directory.' >&2
+version_code=${DREAMLITE_VERSION_CODE-2}
+version_name=${DREAMLITE_VERSION_NAME:-1.0.1}
+if [[ ! "$version_code" =~ ^[1-9][0-9]{0,9}$ ]] || (( version_code > 2100000000 )); then
+    echo 'DREAMLITE_VERSION_CODE must be an integer from 1 to 2100000000.' >&2
+    exit 1
+fi
+test_apk=${DREAMLITE_TEST_APK:-0}
+if [[ "$test_apk" == 1 ]]; then
+    signing=${DREAMLITE_SIGNING_DIR:?Set DREAMLITE_SIGNING_DIR to the CI signing directory}
+    if [[ ! -f "$signing/dreamlite.p12" || ! -s "$signing/dreamlite.p12" ||
+          ! -f "$signing/password" || ! -s "$signing/password" ||
+          "$signing/dreamlite.p12" -ef "$PWD/.signing/dreamlite.p12" ]]; then
+        echo 'Test builds require a dedicated CI keystore and password.' >&2
         exit 1
     fi
 else
@@ -49,7 +57,7 @@ if [[ -d "$src/res" ]]; then
     "$bt/aapt2" compile --dir "$src/res" -o "$work/res.zip"
     resources+=("$work/res.zip")
 fi
-if [[ ${DREAMLITE_TEST_APK:-0} == 1 ]]; then
+if [[ "$test_apk" == 1 ]]; then
     # Keep the Java namespace and launcher class while allowing side-by-side installs.
     mkdir "$work/values"
     echo '<resources><string name="app_name">绘光测试版</string></resources>' > "$work/values/label.xml"
@@ -57,7 +65,7 @@ if [[ ${DREAMLITE_TEST_APK:-0} == 1 ]]; then
     resources+=(--rename-manifest-package "$pkg.test" -R "$work/label.zip")
 fi
 "$bt/aapt2" link -I "$android" --manifest "$work/AndroidManifest.xml" \
-    --min-sdk-version 29 --target-sdk-version 35 --version-code 2 --version-name 1.0.1 \
+    --min-sdk-version 29 --target-sdk-version 35 --version-code "$version_code" --version-name "$version_name" \
     --java "$work/gen" -o "$work/app.apk" "${resources[@]}"
 
 find "$src/java" "$work/gen" -name '*.java' -print0 |
@@ -69,7 +77,7 @@ find "$src/java" "$work/gen" -name '*.java' -print0 |
 
 key="$signing/dreamlite.p12"
 pass="$signing/password"
-if [[ ! -e "$key" && ! -e "$pass" ]]; then
+if [[ "$test_apk" != 1 && ! -e "$key" && ! -e "$pass" ]]; then
     (
         umask 077
         mkdir -p "$signing"
