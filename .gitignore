@@ -1,0 +1,16 @@
+.gradle/
+.idea/
+*.iml
+local.properties
+build/
+/dist/
+/.signing/
+*.keystore
+*.jks
+*.p12
+*.apk
+*.idsig
+*.onnx
+*.bin
+*.part
+__pycache__/

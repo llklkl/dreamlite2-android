@@ -1,0 +1,209 @@
+package com.llklkl.dreamlite;
+
+import android.content.ContentResolver;
+import android.content.ContentValues;
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.ImageDecoder;
+import android.graphics.Rect;
+import android.net.Uri;
+import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.provider.MediaStore;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+
+/** Retained across configuration changes. Only the main thread owns view state. */
+final class StudioSession {
+    private static final long MAX_DECODED_PIXELS = 5_000_000;
+    private final ContentResolver resolver;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final ModelStore store;
+    private Thread worker;
+    private long progressAt;
+    private volatile boolean cancelled;
+
+    Runnable listener, retry;
+    Bitmap source, result;
+    String resultInfo, message, error;
+    boolean ready, editing, revealResult, showEditor, saved;
+    int size = 512;
+    int percent;
+
+    StudioSession(Context app) {
+        resolver = app.getContentResolver();
+        store = new ModelStore(app.getFilesDir());
+        ready = store.isReady();
+    }
+
+    boolean busy() { return worker != null; }
+    boolean stopping() { return cancelled; }
+
+    void download() {
+        start("准备下载模型", () -> {
+            store.download(this::progress);
+            return () -> showEditor = true;
+        });
+    }
+
+    void install(Uri uri) {
+        start("正在读取模型包", () -> {
+            try (InputStream stream = resolver.openInputStream(uri)) {
+                if (stream == null) throw new IOException("无法打开模型包，请重新选择");
+                store.install(stream, this::progress);
+            }
+            return () -> showEditor = true;
+        });
+    }
+
+    void importPhoto(Uri uri) {
+        start("正在读取照片", () -> {
+            Bitmap photo = decodePhoto(uri);
+            return () -> {
+                source = photo;
+                editing = true;
+            };
+        });
+    }
+
+    void generate(String prompt, long seed) {
+        Bitmap photo = editing ? source : null;
+        int resolution = size;
+        start("正在加载 DreamLite2", () -> {
+            long begin = SystemClock.elapsedRealtime();
+            Bitmap output = DreamEngine.generate(store.directory(), prompt, photo, resolution, seed, this::progress);
+            long seconds = Math.max(1, (SystemClock.elapsedRealtime() - begin) / 1000);
+            return () -> {
+                result = output;
+                saved = false;
+                resultInfo = resolution + " × " + resolution + "   ·   种子 " + seed + "   ·   " + seconds + " 秒";
+                revealResult = true;
+            };
+        });
+    }
+
+    void save() {
+        Bitmap image = result;
+        start("正在保存到相册", () -> {
+            ContentValues values = new ContentValues();
+            values.put(MediaStore.Images.Media.DISPLAY_NAME, "Huiguang_" + System.currentTimeMillis() + ".png");
+            values.put(MediaStore.Images.Media.MIME_TYPE, "image/png");
+            values.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Huiguang");
+            values.put(MediaStore.Images.Media.IS_PENDING, 1);
+            Uri target = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
+            if (target == null) throw new IOException("无法创建图片，请检查剩余空间");
+            boolean success = false;
+            try {
+                try (OutputStream out = resolver.openOutputStream(target)) {
+                    if (out == null || !image.compress(Bitmap.CompressFormat.PNG, 100, out)) {
+                        throw new IOException("图片保存失败，请检查剩余空间");
+                    }
+                }
+                checkCancellation();
+                values.clear();
+                values.put(MediaStore.Images.Media.IS_PENDING, 0);
+                success = resolver.update(target, values, null, null) == 1;
+                if (!success) throw new IOException("无法将图片写入相册");
+            } finally {
+                if (!success) resolver.delete(target, null, null);
+            }
+            return () -> saved = true;
+        });
+    }
+
+    private Bitmap decodePhoto(Uri uri) throws IOException {
+        // ImageDecoder applies EXIF rotation and mirroring before drawing. Keep enough
+        // pixels for the largest supported square without decoding large originals.
+        Bitmap photo = ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, uri), (decoder, info, src) -> {
+            int width = info.getSize().getWidth(), height = info.getSize().getHeight();
+            double scale = Math.min(1, Math.min(1024d / Math.min(width, height),
+                    Math.sqrt(MAX_DECODED_PIXELS / ((double) width * height))));
+            decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+            decoder.setTargetSize(Math.max(1, (int) (width * scale)), Math.max(1, (int) (height * scale)));
+        });
+        int side = Math.min(photo.getWidth(), photo.getHeight());
+        Bitmap square = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(square);
+        canvas.drawColor(0xffffffff);
+        int left = (photo.getWidth() - side) / 2, top = (photo.getHeight() - side) / 2;
+        canvas.drawBitmap(photo, new Rect(left, top, left + side, top + side),
+                new Rect(0, 0, side, side), null);
+        photo.recycle();
+        return square;
+    }
+
+    void cancel() {
+        if (worker == null || cancelled) return;
+        cancelled = true;
+        message = "正在停止，请稍候";
+        worker.interrupt();
+        notifyListener();
+    }
+
+    private void checkCancellation() throws InterruptedException {
+        if (cancelled || Thread.currentThread().isInterrupted()) throw new InterruptedException();
+    }
+
+    private void progress(String text, int value) throws InterruptedException {
+        checkCancellation();
+        long now = SystemClock.elapsedRealtime();
+        if (now - progressAt < 100 && value < 100) return;
+        progressAt = now;
+        main.post(() -> {
+            if (cancelled) return;
+            message = text;
+            percent = Math.min(100, Math.max(0, value));
+            notifyListener();
+        });
+    }
+
+    private interface Work {
+        /** Returns a small state update to apply on the main thread. */
+        Runnable run() throws Exception;
+    }
+
+    private void start(String text, Work work) {
+        if (busy()) return;
+        message = text;
+        error = null;
+        retry = null;
+        percent = 0;
+        progressAt = 0;
+        worker = new Thread(() -> {
+            try {
+                checkCancellation();
+                Runnable done = work.run();
+                main.post(() -> finish(done, null));
+            } catch (OutOfMemoryError e) {
+                main.post(() -> finish(null, "内存不足。请关闭其他应用并尝试 512 尺寸。"));
+            } catch (LinkageError e) {
+                main.post(() -> finish(null, "无法加载推理组件。请确认设备支持 64 位 ARM 或 x86。"));
+            } catch (Exception e) {
+                main.post(() -> {
+                    if (!cancelled) retry = () -> start(text, work);
+                    finish(null, e.getMessage() != null ? e.getMessage() : "操作未完成，请重试");
+                });
+            }
+        }, "DreamLite-worker");
+        worker.start();
+        notifyListener();
+    }
+
+    private void finish(Runnable done, String reason) {
+        worker = null;
+        ready = store.isReady();
+        if (done != null) done.run();
+        if (!cancelled) error = reason;
+        cancelled = false;
+        notifyListener();
+    }
+
+    private void notifyListener() {
+        if (listener != null) listener.run();
+    }
+}

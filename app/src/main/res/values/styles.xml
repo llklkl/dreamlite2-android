@@ -1,0 +1,14 @@
+<resources>
+    <string name="app_name">绘光</string>
+    <color name="pine">#124E47</color>
+    <style name="AppTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">@color/pine</item>
+        <item name="android:windowBackground">#F6F7F3</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:statusBarColor">#F6F7F3</item>
+        <item name="android:navigationBarColor">#F6F7F3</item>
+        <item name="android:windowNoTitle">true</item>
+    </style>
+</resources>
