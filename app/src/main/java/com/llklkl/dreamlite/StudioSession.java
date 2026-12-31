@@ -24,6 +24,7 @@ final class StudioSession {
     private final ContentResolver resolver;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ModelStore store;
+    final UpdateSession updates;
     private Thread worker;
     private long progressAt;
     private volatile boolean cancelled;
@@ -38,6 +39,7 @@ final class StudioSession {
     StudioSession(Context app) {
         resolver = app.getContentResolver();
         store = new ModelStore(app.getFilesDir());
+        updates = new UpdateSession(app);
         ready = store.isReady();
     }
 

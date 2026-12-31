@@ -1,23 +1,28 @@
 # 绘光 · DreamLite2
 
-**[下载最新测试版 APK](https://github.com/llklkl/dreamlite2-android/releases/latest/download/dreamlite2.apk)** · [SHA-256 校验文件](https://github.com/llklkl/dreamlite2-android/releases/latest/download/dreamlite2.apk.sha256) · [全部版本](https://github.com/llklkl/dreamlite2-android/releases)
+**[下载最新版 APK](https://github.com/llklkl/dreamlite2-android/releases/latest/download/dreamlite2.apk)** · [SHA-256 校验文件](https://github.com/llklkl/dreamlite2-android/releases/latest/download/dreamlite2.apk.sha256) · [全部版本](https://github.com/llklkl/dreamlite2-android/releases)
 
 安卓离线文生图与单图编辑应用。模型下载一次后，提示词、照片和生成结果都在设备上处理。应用没有账号、远程推理接口或分析服务。
 
 ## 安装和使用
 
-「绘光测试版」使用独立包名 `com.llklkl.dreamlite.test`，可与本地构建的「绘光」并存，模型数据各自独立。**从 v1.0.2 起，测试版使用固定签名，后续更新可覆盖安装并保留已下载的模型。**
-
-从 v1.0.1 临时签名测试版首次升级时，需要先卸载旧测试版。卸载会清除应用内的模型，请提前保留下载的 `.bin` 模型包，或在安装后重新下载。
-
 1. 在 Android 10 或以上的 64 位设备上[下载并安装 APK](https://github.com/llklkl/dreamlite2-android/releases/latest/download/dreamlite2.apk)。支持 arm64-v8a 和 x86_64。首次建议预留至少 1.6 GB 可用存储，生成时另需足够的运行内存。
-2. 打开应用，通过 Wi-Fi 下载约 1.39 GB 的模型。也可以在电脑上[下载同一模型包](https://huggingface.co/Tommyksjw82/DreamLite2-mobile-android-onnx/resolve/69849c5be0a12639c27c268583a8a4fed799a6c1/DreamLite2-android-model-v1.bin)，传到手机后在应用里导入原始 `.bin` 文件，无需解压。导入时原文件和应用内的模型会各占一份空间。
+2. 看到「模型未下载」时，可通过 Wi-Fi 下载约 1.39 GB 的模型，或选择从文件导入。也可以在电脑上[下载同一模型包](https://huggingface.co/Tommyksjw82/DreamLite2-mobile-android-onnx/resolve/69849c5be0a12639c27c268583a8a4fed799a6c1/DreamLite2-android-model-v1.bin)，传到手机后在应用里导入原始 `.bin` 文件，无需解压。导入时原文件和应用内的模型会各占一份空间。
 3. 模型就绪后可开启飞行模式。选择「文生图」，从 512 × 512 开始，试试「一只橘猫坐在雪地里」。
 4. 选择「单图编辑」，选取本地照片，描述想要的改动。例如，选一张杯子的照片，输入「把杯子的颜色改成蓝色」。输入照片会居中裁切为正方形，原文件保持不变。也可以对上一次结果点「继续编辑」。点「保存到相册」会在 `Pictures/Huiguang` 生成 PNG。
 
 从 1.0.1 起，支持直接输入中文、英文或中英混合提示词。应用把原文交给模型，无需翻译服务。社区转换版的说明推荐使用英文，实测简单中文也能生成和编辑图片。复杂提示词效果不佳时，可简化描述或改用英文。
 
 大尺寸更耗时，内存不足时请切回 512 × 512。推理在 CPU 上运行，实际速度取决于设备和温度。卸载应用或清除应用数据会移除应用内的模型。
+
+## 手动检查更新
+
+点顶部的「检查更新」后，绘光才会访问 GitHub Releases。应用不会在启动、回到前台或后台定时检查。发现新版时，确认下载后会校验 APK 的 SHA-256、包名、版本和签名，再由 Android 系统提示安装。若系统要求授权，请在设置中允许绘光安装应用，然后返回继续。
+
+从 v1.0.3 起，GitHub 发布的包名为 `com.llklkl.dreamlite`，沿用固定 CI 签名。后续版本可覆盖安装并保留模型。
+
+- **从 v1.0.1 或 v1.0.2 的 GitHub 版本迁移时**，旧包名以 `.test` 结尾，新旧应用可以并存。请在新应用中重新导入或下载模型，确认可用后再决定是否卸载旧应用。
+- **如果已安装同包名的本地构建版本**，签名不同时 Android 会拒绝覆盖安装。请先保留外部模型包和需要的文件，再卸载旧应用，安装 GitHub 版本。
 
 ## 模型和依赖
 
@@ -29,22 +34,22 @@
 
 包名为 `com.llklkl.dreamlite`。使用 JDK 17 和 Android SDK 35，在仓库目录下运行 `./gradlew :app:assembleDebug` 可构建调试包。安装不同签名的同包名 APK 前请注意，卸载旧版本会清除应用数据。
 
-### 通过 GitHub Actions 发布测试版
+### 通过 GitHub Actions 发布
 
-[工作流](https://github.com/llklkl/dreamlite2-android/actions/workflows/build-apk.yml) 仅在推送 Git 标签时构建测试版并自动创建对应的 [GitHub Release](https://github.com/llklkl/dreamlite2-android/releases)。普通分支推送和拉取请求不触发构建。CI 从标签去掉开头的 `v` 得到显示版本号，使用工作流运行编号加 2 作为 Android 内部版本号。重跑同一次构建时内部版本号不变。
+[工作流](https://github.com/llklkl/dreamlite2-android/actions/workflows/build-apk.yml) 仅在推送 Git 标签时构建并自动创建对应的 [GitHub Release](https://github.com/llklkl/dreamlite2-android/releases)。普通分支推送和拉取请求不触发构建。CI 从标签去掉开头的 `v` 得到显示版本号，使用工作流运行编号加 2 作为 Android 内部版本号。重跑同一次构建时内部版本号不变。请用递增的 `v主版本.次版本.修订号` 标签发布，方便应用比较版本。
 
 在要构建的提交上创建并推送新标签，例如：
 
 ```sh
-git tag v1.0.3
-git push origin v1.0.3
+git tag v1.0.4
+git push origin v1.0.4
 ```
 
 发布成功后，Release 附件包含 `dreamlite2.apk` 和 `dreamlite2.apk.sha256`。将两者下载到同一目录，运行 `sha256sum -c dreamlite2.apk.sha256` 即可核验。
 
 同一标签的 Release 已发布且两个附件齐全时，重新运行工作流会保留原附件。每次构建的产物另存于 Actions 的 Artifacts 区，保留 30 天。
 
-测试版使用独立的 CI 密钥。仓库的 Actions Secrets 分别保存 Base64 编码的 PKCS#12 密钥库（`DREAMLITE_CI_KEYSTORE_BASE64`，别名 `dreamlite`）和密码（`DREAMLITE_CI_KEYSTORE_PASSWORD`）。密钥缺失或签名证书指纹不匹配时，工作流停止发布。请单独备份密钥库和密码，避免更换签名导致用户无法覆盖升级。
+GitHub 发布的 APK 使用独立的 CI 密钥。仓库的 Actions Secrets 分别保存 Base64 编码的 PKCS#12 密钥库（`DREAMLITE_CI_KEYSTORE_BASE64`，别名 `dreamlite`）和密码（`DREAMLITE_CI_KEYSTORE_PASSWORD`）。密钥缺失或签名证书指纹不匹配时，工作流停止发布。请单独备份密钥库和密码，避免更换签名导致用户无法覆盖升级。
 
 可通过 `apksigner verify --print-certs dreamlite2.apk` 查看证书。固定 CI 证书的 SHA-256 指纹为 `185fc5d59eff79fbe825ede9c5bec2c07ff4b98f8fcd07a27a88e148cd113afe`。
 
@@ -62,6 +67,8 @@ git push origin v1.0.3
 ### 验证
 
 - [SmokeTest](app/src/test/java/com/llklkl/dreamlite/SmokeTest.java) 在 Robolectric 的 Android 15 环境中检查首次启动、文件选择、输入校验、草稿恢复、错误处理和取消。可使用 `./gradlew :app:testDebugUnitTest` 运行。
+- [ManualUpdateTest](app/src/test/java/com/llklkl/dreamlite/ManualUpdateTest.java) 随上述命令运行，检查仅手动查询、取消下载、重试、安装授权、只读文件共享和签名比对。
+- [ReleaseClientTest](tests/ReleaseClientTest.java) 使用 JDK 11 和 org.json 模拟 GitHub 响应，覆盖版本比较、限流、重定向及下载校验。
 - [ModelStoreTest](tests/ModelStoreTest.java) 使用原始模型包测试中断、恢复、校验失败、导入和离线重启。HTTP 交互由测试模拟。
 - [DreamTokenizerTest](tests/DreamTokenizerTest.java) 使用解包目录中的真实词表及模板验证分词和超长截断。
 - [tests/run-pipeline.sh](tests/run-pipeline.sh) 在桌面 JVM 上调用应用的推理代码，生成一只红杯子，再以第一张图为输入将杯子改为蓝色。需要将 `ORT_JAR` 和 `JSON_JAR` 分别指向桌面版 ONNX Runtime 1.32.0 和 org.json 的 JAR，参数为解包后的模型目录、结果目录和边长。使用 `DREAMLITE_PROMPT_LANG=zh ./tests/run-pipeline.sh /path/to/model /tmp/huiguang 512` 测试中文，去掉环境变量则测试英文。该测试不经过 Android 的图片选择器或相册。

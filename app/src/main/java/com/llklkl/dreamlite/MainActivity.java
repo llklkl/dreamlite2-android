@@ -52,7 +52,7 @@ public final class MainActivity extends Activity {
     private StudioSession session;
     private ScrollView scroll;
     private LinearLayout setup, modelCard, editor, reference, output, working, footer;
-    private TextView status, generate, save, progressLabel, cancel, pick, info, download, importModel;
+    private TextView status, update, generate, save, progressLabel, cancel, pick, info, download, importModel;
     private ProgressBar progress;
     private ImageView original, preview;
     private EditText prompt, seed;
@@ -134,9 +134,22 @@ public final class MainActivity extends Activity {
 
     @Override public Object onRetainNonConfigurationInstance() { return session; }
 
+    @Override protected void onResume() {
+        super.onResume();
+        session.updates.attach(this);
+    }
+
+    @Override protected void onPause() {
+        session.updates.detach();
+        super.onPause();
+    }
+
     @Override protected void onDestroy() {
         session.listener = null;
-        if (!isChangingConfigurations()) session.cancel();
+        if (!isChangingConfigurations()) {
+            session.cancel();
+            session.updates.cancel();
+        }
         if (dialog != null) dialog.dismiss();
         super.onDestroy();
     }
@@ -156,7 +169,20 @@ public final class MainActivity extends Activity {
         bar.addView(title, weight());
         status = action("", 12, PINE, MINT, v -> about());
         status.setContentDescription("模型信息与使用说明");
+        update = action("检查更新", 12, PINE, PAPER, v -> session.updates.check());
+        android.content.res.Configuration config = getResources().getConfiguration();
+        if (config.screenWidthDp < 340 || config.fontScale > 1.2f) {
+            LinearLayout header = column();
+            header.addView(bar);
+            LinearLayout actions = row();
+            actions.setPadding(dp(18), 0, dp(18), dp(8));
+            actions.addView(status, weight());
+            actions.addView(update, spaced());
+            header.addView(actions);
+            return header;
+        }
         bar.addView(status);
+        bar.addView(update);
         return bar;
     }
 
@@ -176,8 +202,8 @@ public final class MainActivity extends Activity {
         setup.addView(scene);
         modelCard = column();
         modelCard.setPadding(dp(17), dp(16), dp(17), dp(10));
-        modelCard.addView(text("首次使用，先准备模型", 17, INK, true));
-        add(modelCard, text("下载后即可离线创作，照片和提示词都留在手机上。建议连接 Wi-Fi，并预留 1.6 GB 空间。", 14, SUBTLE, false), 7);
+        modelCard.addView(text("模型未下载", 17, INK, true));
+        add(modelCard, text("下载模型或从本地导入 .bin 模型包，即可离线创作。建议连接 Wi-Fi，并预留 1.6 GB 空间。", 14, SUBTLE, false), 7);
         add(modelCard, text(CREDITS, 12, SUBTLE, false), 12);
         download = action("下载模型   ·   1.39 GB", 16, WHITE, PINE, v -> session.download());
         add(modelCard, download, 16);
@@ -318,6 +344,7 @@ public final class MainActivity extends Activity {
         }
         wasBusy = busy;
         status.setText(session.ready ? "●  本地就绪" : "模型说明");
+        enable(update, !busy);
         boolean compact = getResources().getConfiguration().screenHeightDp < 720;
         setup.setVisibility(session.ready && (session.result != null || compact) ? View.GONE : View.VISIBLE);
         modelCard.setVisibility(session.ready ? View.GONE : View.VISIBLE);
@@ -407,6 +434,10 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int resultCode, Intent data) {
         super.onActivityResult(request, resultCode, data);
+        if (request == UpdateSession.INSTALL_SETTINGS) {
+            session.updates.settingsReturned();
+            return;
+        }
         if (resultCode != RESULT_OK || data == null || session.busy()) return;
         Uri uri = data.getData();
         if (uri == null || !"content".equals(uri.getScheme())) return;

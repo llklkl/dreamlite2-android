@@ -31,6 +31,7 @@ import java.util.concurrent.TimeUnit;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.robolectric.Shadows.shadowOf;
 
@@ -56,7 +57,12 @@ public class SmokeTest {
     @Test public void startsAndExplainsModel() {
         assertEquals("com.llklkl.dreamlite", activity.getPackageName());
         assertTrue(find("绘光").isShown());
-        assertTrue(find("首次使用").isShown());
+        assertEquals("绘光", activity.getApplicationInfo().loadLabel(activity.getPackageManager()));
+        assertTrue(find("检查更新").isShown());
+        assertTrue(find("模型未下载").isShown());
+        assertNull(match(activity.findViewById(android.R.id.content), "首次使用"));
+        assertTrue(find("下载模型").isEnabled());
+        assertTrue(find("从文件").isEnabled());
         assertTrue(find("1.39 GB").isShown());
         assertTrue(find("CC BY-NC").isShown());
         assertFalse(find("生成图片").isShown());
@@ -105,7 +111,8 @@ public class SmokeTest {
         session.ready = true; // Expose generation controls without loading a model.
         session.listener.run();
         ShadowLooper.idleMainLooper();
-        assertFalse(find("首次使用").isShown());
+        assertFalse(find("模型未下载").isShown());
+        assertTrue(find("检查更新").isShown());
         click("海边小屋");
         EditText prompt = (EditText) find("cottage");
         for (String invalid : new String[]{"", "  \n\t", "！？。", " -- !? "}) {
