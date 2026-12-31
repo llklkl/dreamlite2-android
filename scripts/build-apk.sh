@@ -15,6 +15,16 @@ fi
 
 src=app/src/main
 pkg=com.llklkl.dreamlite
+if [[ ${DREAMLITE_TEST_APK:-0} == 1 ]]; then
+    # The CI variant must never fall back to the release signing key.
+    signing=${DREAMLITE_SIGNING_DIR:?Set DREAMLITE_SIGNING_DIR to a temporary directory for test builds}
+    if [[ -e "$signing/dreamlite.p12" || -e "$signing/password" ]]; then
+        echo 'Test builds require a fresh signing directory.' >&2
+        exit 1
+    fi
+else
+    signing=${DREAMLITE_SIGNING_DIR:-"$PWD/.signing"}
+fi
 version=1.32.0
 aar=${ORT_AAR:-"$PWD/build/onnxruntime-android-$version.aar"}
 mkdir -p build dist
@@ -39,6 +49,13 @@ if [[ -d "$src/res" ]]; then
     "$bt/aapt2" compile --dir "$src/res" -o "$work/res.zip"
     resources+=("$work/res.zip")
 fi
+if [[ ${DREAMLITE_TEST_APK:-0} == 1 ]]; then
+    # Keep the Java namespace and launcher class while allowing side-by-side installs.
+    mkdir "$work/values"
+    echo '<resources><string name="app_name">绘光测试版</string></resources>' > "$work/values/label.xml"
+    "$bt/aapt2" compile -o "$work/label.zip" "$work/values/label.xml"
+    resources+=(--rename-manifest-package "$pkg.test" -R "$work/label.zip")
+fi
 "$bt/aapt2" link -I "$android" --manifest "$work/AndroidManifest.xml" \
     --min-sdk-version 29 --target-sdk-version 35 --version-code 2 --version-name 1.0.1 \
     --java "$work/gen" -o "$work/app.apk" "${resources[@]}"
@@ -50,7 +67,6 @@ find "$src/java" "$work/gen" -name '*.java' -print0 |
 (cd "$work" && zip -q -r app.apk classes*.dex lib)
 "$bt/zipalign" -P 16 -f 4 "$work/app.apk" "$work/aligned.apk"
 
-signing=${DREAMLITE_SIGNING_DIR:-"$PWD/.signing"}
 key="$signing/dreamlite.p12"
 pass="$signing/password"
 if [[ ! -e "$key" && ! -e "$pass" ]]; then

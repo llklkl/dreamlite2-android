@@ -23,6 +23,21 @@
 
 包名为 `com.llklkl.dreamlite`。使用 JDK 17 和 Android SDK 35，在仓库目录下运行 `./gradlew :app:assembleDebug` 可构建调试包。安装不同签名的同包名 APK 前请注意，卸载旧版本会清除应用数据。
 
+### GitHub Actions 测试包
+
+[Build test APK](https://github.com/llklkl/dreamlite2-android/actions/workflows/build-apk.yml) 仅在推送 Git 标签时构建。普通分支推送和拉取请求不触发构建。标签名不改变应用内的版本号，发新版前请先同步更新 `app/build.gradle` 和 `scripts/build-apk.sh` 中的版本号。
+
+在要构建的提交上创建并推送新标签，例如：
+
+```sh
+git tag v1.0.2
+git push origin v1.0.2
+```
+
+构建成功后，在对应运行记录的 Artifacts 区下载测试包，保留期为 30 天。也可执行 `gh run download <运行编号> --dir build/ci-apk`，然后在下载目录中运行 `sha256sum -c dreamlite2.apk.sha256` 核验。
+
+「绘光测试版」使用独立包名 `com.llklkl.dreamlite.test`，可以和正式版并存，模型数据各自独立。每次构建都会在临时运行器上生成新的签名，不读取本地签名材料。安装下一次构建前需卸载旧测试版，建议保留模型包以便重新导入。
+
 ### 构建签名安装包
 
 本次交付使用 [scripts/build-apk.sh](scripts/build-apk.sh)。Linux 环境需准备 JDK 17 或更高版本、Android SDK Platform 35、Build Tools 35.0.0、curl、zip、unzip 和 OpenSSL。配置好 `JAVA_HOME` 和 `ANDROID_HOME` 后在项目根目录执行：
