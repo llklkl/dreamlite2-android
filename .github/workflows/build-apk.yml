@@ -12,6 +12,8 @@ jobs:
     if: ${{ !github.event.deleted }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -41,7 +43,8 @@ jobs:
           grep -F "package: name='com.llklkl.dreamlite.test'" <<< "$manifest"
           grep -F "launchable-activity: name='com.llklkl.dreamlite.MainActivity'" <<< "$manifest"
 
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dreamlite2-test-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
@@ -50,3 +53,44 @@ jobs:
           if-no-files-found: error
           retention-days: 30
           compression-level: 0
+
+  release:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact_id }}
+          path: dist
+          merge-multiple: true
+
+      - name: Publish APK and checksum to GitHub Releases
+        working-directory: dist
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha256sum -c dreamlite2.apk.sha256
+
+          # A rebuild signs with a new key. Never replace a published APK on retry.
+          existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            jq -c --arg tag "$GITHUB_REF_NAME" '.[] | select(.tag_name == $tag)')
+          if [[ -n "$existing" ]]; then
+            if jq -e '(.draft == false) and
+              ([.assets[] | select(.state == "uploaded") | .name] |
+              (index("dreamlite2.apk") != null and index("dreamlite2.apk.sha256") != null))' <<< "$existing" >/dev/null; then
+              echo "该标签已发布完整的 APK 和校验文件，保留原版本。"
+              exit 0
+            fi
+            echo "::error::该标签已有草稿或附件不完整，请检查现有 Release。"
+            exit 1
+          fi
+
+          gh release create --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "绘光测试版 $GITHUB_REF_NAME" \
+            --notes "请下载 dreamlite2.apk 安装。每次构建独立签名，请先卸载旧测试版。模型需在应用中单独下载，也可导入本地模型包。" \
+            -- "$GITHUB_REF_NAME" dreamlite2.apk dreamlite2.apk.sha256
