@@ -32,10 +32,14 @@ final class UpdateSession {
     private int percent;
     private ReleaseClient client;
     private Thread worker;
+    private TaskService.Handle notification;
+    Runnable onDownloadStarted, onDownloadEnded;
 
     UpdateSession(Context app) {
         this.app = app;
     }
+
+    boolean downloading() { return step == Step.DOWNLOADING; }
 
     void attach(Activity host) {
         activity = host;
@@ -66,6 +70,7 @@ final class UpdateSession {
     }
 
     private void start(ReleaseClient.Release download) {
+        if (client != null) return;
         ReleaseClient request = new ReleaseClient();
         client = request;
         percent = 0;
@@ -85,6 +90,8 @@ final class UpdateSession {
                         main.post(() -> {
                             if (request == client) {
                                 percent = value;
+                                notification.update(percent >= 100 ? "正在校验安装包" : "正在下载绘光 " + download.version,
+                                        percent, false);
                                 displayProgress();
                             }
                         });
@@ -102,6 +109,20 @@ final class UpdateSession {
             }
         }, "Huiguang-update");
         worker.start();
+        // A version check never needs a foreground service or notification permission.
+        if (download != null) {
+            notification = TaskService.begin(app, TaskService.Kind.APK_DOWNLOAD, () -> {
+                if (request == client) cancel();
+            });
+            if (onDownloadStarted != null) onDownloadStarted.run();
+        }
+    }
+
+    private void endDownload() {
+        if (notification == null) return;
+        notification.close();
+        notification = null;
+        if (onDownloadEnded != null) onDownloadEnded.run();
     }
 
     private void finish(ReleaseClient request, ReleaseClient.Release result, File verified, String problem) {
@@ -113,12 +134,14 @@ final class UpdateSession {
         client = null;
         worker = null;
         if (problem != null) {
-            fail(step == Step.CHECKING ? Step.CHECK_ERROR : Step.DOWNLOAD_ERROR, problem);
-            return;
+            error = problem;
+            step = step == Step.CHECKING ? Step.CHECK_ERROR : Step.DOWNLOAD_ERROR;
+        } else {
+            release = result;
+            apk = verified;
+            step = verified != null ? Step.READY : result != null ? Step.AVAILABLE : Step.CURRENT;
         }
-        release = result;
-        apk = verified;
-        step = verified != null ? Step.READY : result != null ? Step.AVAILABLE : Step.CURRENT;
+        endDownload();
         render();
     }
 
@@ -131,6 +154,7 @@ final class UpdateSession {
         apk = null;
         release = null;
         step = Step.IDLE;
+        endDownload();
         closeDialog();
     }
 

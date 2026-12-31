@@ -17,19 +17,27 @@ import android.provider.MediaStore;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.concurrent.TimeUnit;
 
-/** Retained across configuration changes. Only the main thread owns view state. */
+/** The main thread owns session state, including handoff between activities. */
 final class StudioSession {
     private static final long MAX_DECODED_PIXELS = 5_000_000;
+    // Only keep a detached session while a foreground task runs or its result awaits return.
+    private static StudioSession detached;
+    private final Runnable expire = this::expireSession;
+    private final Context app;
     private final ContentResolver resolver;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ModelStore store;
     final UpdateSession updates;
+    private TaskService.Handle task;
     private Thread worker;
     private long progressAt;
     private volatile boolean cancelled;
 
     Runnable listener, retry;
+    final String[] drafts = {"", ""};
+    String seedText = "";
     Bitmap source, result;
     String resultInfo, message, error;
     boolean ready, editing, revealResult, showEditor, saved;
@@ -37,24 +45,67 @@ final class StudioSession {
     int percent;
 
     StudioSession(Context app) {
+        this.app = app;
         resolver = app.getContentResolver();
         store = new ModelStore(app.getFilesDir());
         updates = new UpdateSession(app);
+        updates.onDownloadEnded = this::completedInBackground;
         ready = store.isReady();
+    }
+
+    static StudioSession obtain(Context app) {
+        return detached != null ? detached : new StudioSession(app);
+    }
+
+    boolean foreground() { return task != null || updates.downloading(); }
+
+    void attach(Runnable render) {
+        if (detached == this) detached = null;
+        main.removeCallbacks(expire);
+        listener = render;
+        render.run();
+    }
+
+    void detach() {
+        listener = null;
+        if (foreground()) detached = this;
+    }
+
+    void destroy() {
+        if (listener != null || detached == this) return;
+        if (foreground()) detached = this;
+        else {
+            cancel();
+            updates.cancel();
+        }
+    }
+
+    private void completedInBackground() {
+        if (detached == this) {
+            // Keep the result available in-process without pinning unused bitmaps forever.
+            main.postDelayed(expire, TimeUnit.MINUTES.toMillis(30));
+        }
+    }
+
+    private void expireSession() {
+        if (detached == this && !foreground()) {
+            detached = null;
+            updates.cancel();
+        }
     }
 
     boolean busy() { return worker != null; }
     boolean stopping() { return cancelled; }
 
     void download() {
-        start("准备下载模型", () -> {
+        start(TaskService.Kind.MODEL_DOWNLOAD, "准备下载模型", () -> {
             store.download(this::progress);
             return () -> showEditor = true;
         });
     }
 
     void install(Uri uri) {
-        start("正在读取模型包", () -> {
+        start(TaskService.Kind.MODEL_IMPORT, "正在读取模型包", () -> {
             try (InputStream stream = resolver.openInputStream(uri)) {
                 if (stream == null) throw new IOException("无法打开模型包，请重新选择");
                 store.install(stream, this::progress);
@@ -64,7 +115,7 @@ final class StudioSession {
     }
 
     void importPhoto(Uri uri) {
-        start("正在读取照片", () -> {
+        start(null, "正在读取照片", () -> {
             Bitmap photo = decodePhoto(uri);
             return () -> {
                 source = photo;
@@ -76,7 +127,7 @@ final class StudioSession {
     void generate(String prompt, long seed) {
         Bitmap photo = editing ? source : null;
         int resolution = size;
-        start("正在加载 DreamLite2", () -> {
+        start(editing ? TaskService.Kind.EDIT : TaskService.Kind.GENERATE, "正在加载 DreamLite2", () -> {
             long begin = SystemClock.elapsedRealtime();
             Bitmap output = DreamEngine.generate(store.directory(), prompt, photo, resolution, seed, this::progress);
             long seconds = Math.max(1, (SystemClock.elapsedRealtime() - begin) / 1000);
@@ -91,7 +142,7 @@ final class StudioSession {
 
     void save() {
         Bitmap image = result;
-        start("正在保存到相册", () -> {
+        start(null, "正在保存到相册", () -> {
             ContentValues values = new ContentValues();
             values.put(MediaStore.Images.Media.DISPLAY_NAME, "Huiguang_" + System.currentTimeMillis() + ".png");
             values.put(MediaStore.Images.Media.MIME_TYPE, "image/png");
@@ -169,8 +220,8 @@ final class StudioSession {
         Runnable run() throws Exception;
     }
 
-    private void start(String text, Work work) {
-        if (busy()) return;
+    private void start(TaskService.Kind kind, String text, Work work) {
+        if (busy() || updates.downloading()) return;
         message = text;
         error = null;
         retry = null;
@@ -187,17 +238,28 @@ final class StudioSession {
                 main.post(() -> finish(null, "无法加载推理组件。请确认设备支持 64 位 ARM 或 x86。"));
             } catch (Exception e) {
                 main.post(() -> {
-                    if (!cancelled) retry = () -> start(text, work);
+                    if (!cancelled) retry = () -> start(kind, text, work);
                     finish(null, e.getMessage() != null ? e.getMessage() : "操作未完成，请重试");
                 });
             }
         }, "DreamLite-worker");
-        worker.start();
+        if (kind != null) task = TaskService.begin(app, kind, this::cancel);
+        try {
+            worker.start();
+        } catch (OutOfMemoryError e) {
+            finish(null, "内存不足，请关闭其他应用后重试。");
+            return;
+        }
         notifyListener();
     }
 
     private void finish(Runnable done, String reason) {
         worker = null;
+        if (task != null) {
+            task.close();
+            task = null;
+            completedInBackground();
+        }
         ready = store.isReady();
         if (done != null) done.run();
         if (!cancelled) error = reason;
@@ -206,6 +268,7 @@ final class StudioSession {
     }
 
     private void notifyListener() {
+        if (task != null) task.update(message, percent, cancelled);
         if (listener != null) listener.run();
     }
 }

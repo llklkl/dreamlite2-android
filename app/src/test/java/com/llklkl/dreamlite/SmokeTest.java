@@ -3,10 +3,13 @@ package com.llklkl.dreamlite;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
+import android.graphics.Rect;
 import android.net.Uri;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.Button;
 import android.widget.EditText;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 
 import org.junit.After;
@@ -136,7 +139,17 @@ public class SmokeTest {
         error.dismiss();
     }
 
+    @Config(qualifiers = "zh-rCN-w320dp-h640dp-port-xhdpi")
     @Test public void cancelActiveImportReturnsToSetup() throws Exception {
+        verifyCancelImport(false);
+    }
+
+    @Config(qualifiers = "zh-rCN-w280dp-h640dp-port-xhdpi")
+    @Test public void cancelBelowProgressOnNarrowScreen() throws Exception {
+        verifyCancelImport(true);
+    }
+
+    private void verifyCancelImport(boolean stacked) throws Exception {
         CountDownLatch entered = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
         try {
@@ -153,12 +166,55 @@ public class SmokeTest {
             });
             assertTrue(entered.await(3, TimeUnit.SECONDS));
             assertFalse(find("从文件").isEnabled());
-            click("取消");
+            StudioSession session = session();
+            session.percent = 67;
+            session.listener.run();
+            ShadowLooper.idleMainLooper();
+            TextView cancel = find("取消");
+            assertTrue(cancel instanceof Button);
+            TextView progress = find("67%");
+            ProgressBar bar = visibleProgressBar(activity.findViewById(android.R.id.content));
+            assertNotNull(bar);
+            assertFalse(bar.isIndeterminate());
+            Rect button = new Rect(), label = new Rect(), track = new Rect();
+            assertTrue(cancel.getGlobalVisibleRect(button));
+            assertTrue(progress.getGlobalVisibleRect(label));
+            assertTrue(bar.getGlobalVisibleRect(track));
+            float density = activity.getResources().getDisplayMetrics().density;
+            assertTrue(button.width() >= Math.round(88 * density));
+            assertTrue(button.height() >= Math.round(48 * density));
+            int gap = Math.round(12 * density);
+            if (stacked) {
+                assertTrue(track.bottom + gap <= button.top);
+            } else {
+                assertTrue(Math.max(label.right, track.right) + gap <= button.left);
+                assertTrue(label.top < button.bottom && track.bottom > button.top);
+            }
+
+            // Inspect synchronous feedback before draining the worker's completion callback.
+            assertTrue(cancel.isEnabled());
+            assertTrue(cancel.performClick());
+            assertFalse(cancel.isEnabled());
+            assertTrue(bar.isIndeterminate());
+            assertEquals("正在停止，请稍候", progress.getText().toString());
             awaitSetup();
+            assertFalse(cancel.isShown());
             assertTrue(find("1.39 GB").isEnabled());
         } finally {
             release.countDown();
         }
+    }
+
+    private static ProgressBar visibleProgressBar(View view) {
+        if (view instanceof ProgressBar && view.isShown()) return (ProgressBar) view;
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                ProgressBar bar = visibleProgressBar(group.getChildAt(i));
+                if (bar != null) return bar;
+            }
+        }
+        return null;
     }
 
     private StudioSession session() {

@@ -1,11 +1,13 @@
 package com.llklkl.dreamlite;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.ProviderInfo;
+import android.content.pm.ServiceInfo;
 import android.content.pm.Signature;
 import android.content.pm.SigningInfo;
 import android.database.Cursor;
@@ -20,6 +22,7 @@ import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.android.controller.ActivityController;
+import org.robolectric.android.controller.ServiceController;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.GraphicsMode;
 import org.robolectric.annotation.Implementation;
@@ -103,6 +106,8 @@ public class ManualUpdateTest {
         interrupted = new CountDownLatch(1);
         controller = Robolectric.buildActivity(MainActivity.class).setup();
         activity = controller.get();
+        // Keep installer intents distinct from the system notification prompt tested by TaskServiceTest.
+        shadowOf(activity.getApplication()).grantPermissions(Manifest.permission.POST_NOTIFICATIONS);
         ShadowLooper.idleMainLooper();
     }
 
@@ -143,12 +148,44 @@ public class ManualUpdateTest {
     @Test public void cancelDownloadNeverStartsInstaller() throws Exception {
         newer = true;
         checkNow();
-        tap(waitFor("发现新版本"), AlertDialog.BUTTON_POSITIVE);
+        AlertDialog offer = waitFor("发现新版本");
+        assertNull(shadowOf(activity).peekNextStartedService());
+        tap(offer, AlertDialog.BUTTON_POSITIVE);
         assertTrue(downloading.await(3, TimeUnit.SECONDS));
-        tap(waitFor("正在下载更新"), AlertDialog.BUTTON_NEGATIVE);
+        Intent start = shadowOf(activity).getNextStartedService();
+        assertNotNull(start);
+        ServiceController<TaskService> service = Robolectric.buildService(TaskService.class, start)
+                .create().startCommand(0, 1);
+        try {
+            assertEquals(ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC, service.get().getForegroundServiceType());
+            tap(waitFor("正在下载更新"), AlertDialog.BUTTON_NEGATIVE);
+            assertTrue(shadowOf(service.get()).isForegroundStopped());
+        } finally {
+            service.destroy();
+        }
         assertTrue(interrupted.await(3, TimeUnit.SECONDS));
         assertNull(shadowOf(activity).getNextStartedActivity());
         assertEquals(0, verifications);
+    }
+
+    @Test public void reopeningDuringDownloadStillRequiresExplicitInstallation() throws Exception {
+        newer = true;
+        shadowOf(activity.getPackageManager()).setCanRequestPackageInstalls(true);
+        checkNow();
+        tap(waitFor("发现新版本"), AlertDialog.BUTTON_POSITIVE);
+        assertTrue(downloading.await(3, TimeUnit.SECONDS));
+        controller.close();
+        controller = Robolectric.buildActivity(MainActivity.class).setup();
+        activity = controller.get();
+        waitFor("正在下载更新");
+        finishDownload.countDown();
+        AlertDialog ready = waitFor("安装更新");
+        assertNull(shadowOf(activity).getNextStartedActivity());
+        assertEquals(1, checks);
+        assertEquals(1, downloads);
+        assertEquals(1, verifications);
+        tap(ready, AlertDialog.BUTTON_NEGATIVE);
+        assertFalse(downloadedApk.exists());
     }
 
     @Test public void downloadRetryAndPermissionDenialDoNotTriggerAnotherCheck() throws Exception {

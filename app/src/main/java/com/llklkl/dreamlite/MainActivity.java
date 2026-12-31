@@ -1,9 +1,12 @@
 package com.llklkl.dreamlite;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.Dialog;
 import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Insets;
@@ -20,6 +23,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.inputmethod.InputMethodManager;
+import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -32,7 +36,7 @@ import android.widget.Toast;
 import java.util.concurrent.ThreadLocalRandom;
 
 public final class MainActivity extends Activity {
-    private static final int PHOTO = 10, MODEL = 11;
+    private static final int PHOTO = 10, MODEL = 11, NOTIFICATIONS = 13;
     private static final int PAPER = 0xfff6f7f3, INK = 0xff192e2a, PINE = 0xff124e47,
             SUBTLE = 0xff526863, MINT = 0xffdfefe7, PALE = 0xffe9ede8, WHITE = Color.WHITE;
     private static final int FILL = ViewGroup.LayoutParams.MATCH_PARENT;
@@ -50,6 +54,7 @@ public final class MainActivity extends Activity {
     };
 
     private StudioSession session;
+    private final Runnable renderSession = this::render;
     private ScrollView scroll;
     private LinearLayout setup, modelCard, editor, reference, output, working, footer;
     private TextView status, update, generate, save, progressLabel, cancel, pick, info, download, importModel;
@@ -58,17 +63,18 @@ public final class MainActivity extends Activity {
     private EditText prompt, seed;
     private TextView[] modes, sizes;
     private final TextView[] examples = new TextView[3];
-    private final String[] drafts = {"", ""};
+    private boolean notificationPermissionChecked;
     private boolean wasBusy;
     private Dialog dialog;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         session = (StudioSession) getLastNonConfigurationInstance();
-        if (session == null) session = new StudioSession(getApplicationContext());
+        if (session == null) session = StudioSession.obtain(getApplicationContext());
         if (state != null) {
-            drafts[0] = state.getString("create", "");
-            drafts[1] = state.getString("edit", "");
+            session.drafts[0] = state.getString("create", "");
+            session.drafts[1] = state.getString("edit", "");
+            session.seedText = state.getString("seed", "");
             session.editing = state.getBoolean("editing");
             session.size = state.getInt("size", 512);
         }
@@ -98,13 +104,11 @@ public final class MainActivity extends Activity {
         // Focus the container first, so a new install always opens on the model card.
         page.setFocusableInTouchMode(true);
         page.requestFocus();
-        prompt.setText(drafts[session.editing ? 1 : 0]);
+        prompt.setText(session.drafts[session.editing ? 1 : 0]);
+        seed.setText(session.seedText);
         if (state != null) {
-            seed.setText(state.getString("seed", ""));
             scroll.post(() -> scroll.scrollTo(0, state.getInt("scroll")));
         }
-        session.listener = this::render;
-        render();
     }
 
     private void fitSystemBars(View frame) {
@@ -121,11 +125,16 @@ public final class MainActivity extends Activity {
         });
     }
 
+    private void rememberInputs() {
+        session.drafts[session.editing ? 1 : 0] = prompt.getText().toString();
+        session.seedText = seed.getText().toString();
+    }
+
     @Override protected void onSaveInstanceState(Bundle state) {
-        drafts[session.editing ? 1 : 0] = prompt.getText().toString();
-        state.putString("create", drafts[0]);
-        state.putString("edit", drafts[1]);
-        state.putString("seed", seed.getText().toString());
+        rememberInputs();
+        state.putString("create", session.drafts[0]);
+        state.putString("edit", session.drafts[1]);
+        state.putString("seed", session.seedText);
         state.putBoolean("editing", session.editing);
         state.putInt("size", session.size);
         state.putInt("scroll", scroll.getScrollY());
@@ -136,22 +145,43 @@ public final class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        session.updates.onDownloadStarted = this::requestTaskNotifications;
         session.updates.attach(this);
+        session.attach(renderSession);
     }
 
     @Override protected void onPause() {
-        session.updates.detach();
+        if (session.listener == renderSession) {
+            rememberInputs();
+            session.updates.onDownloadStarted = null;
+            session.updates.detach();
+            session.detach();
+        }
         super.onPause();
     }
 
     @Override protected void onDestroy() {
-        session.listener = null;
-        if (!isChangingConfigurations()) {
-            session.cancel();
-            session.updates.cancel();
-        }
+        if (!isChangingConfigurations()) session.destroy();
         if (dialog != null) dialog.dismiss();
         super.onDestroy();
+    }
+
+    private void requestTaskNotifications() {
+        if (Build.VERSION.SDK_INT < 33 || notificationPermissionChecked || isFinishing()) return;
+        notificationPermissionChecked = true;
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return;
+        SharedPreferences preferences = getSharedPreferences("notifications", MODE_PRIVATE);
+        if (preferences.getBoolean("asked", false)) return;
+        preferences.edit().putBoolean("asked", true).apply();
+        requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, NOTIFICATIONS);
+    }
+
+    @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grants) {
+        super.onRequestPermissionsResult(requestCode, permissions, grants);
+        if (requestCode == NOTIFICATIONS && (grants.length == 0 || grants[0] != PackageManager.PERMISSION_GRANTED)) {
+            Toast.makeText(this, "任务仍可继续。如需在通知栏查看进度，请在系统设置中允许绘光发送通知。",
+                    Toast.LENGTH_LONG).show();
+        }
     }
 
     private View header() {
@@ -318,28 +348,65 @@ public final class MainActivity extends Activity {
         generate = action("", 16, WHITE, PINE, v -> generate());
         generate.setMinimumHeight(dp(54));
         footer.addView(generate);
-        working = row();
+        android.content.res.Configuration config = getResources().getConfiguration();
+        boolean stacked = config.screenWidthDp < 310
+                || (config.screenWidthDp < 420 && config.fontScale > 1.45f);
+        working = stacked ? column() : row();
         LinearLayout details = column();
         progressLabel = text("", 14, INK, true);
         details.addView(progressLabel);
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progress.setMax(100);
         details.addView(progress);
-        working.addView(details, weight());
-        cancel = action("取消", 14, PINE, MINT, v -> session.cancel());
-        working.addView(cancel);
+        working.addView(details, stacked ? new LinearLayout.LayoutParams(FILL, WRAP) : weight());
+        cancel = cancelButton();
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(WRAP, WRAP);
+        if (stacked) {
+            params.gravity = Gravity.END;
+            params.topMargin = dp(12);
+        } else {
+            params.setMarginStart(dp(14));
+        }
+        working.addView(cancel, params);
         footer.addView(working);
         page.addView(footer);
     }
 
+    private Button cancelButton() {
+        Button button = new Button(this, null, 0);
+        button.setText("取消");
+        button.setContentDescription("取消当前任务");
+        button.setTextSize(15);
+        button.setTypeface(Typeface.DEFAULT_BOLD);
+        button.setGravity(Gravity.CENTER);
+        button.setMinimumWidth(dp(88));
+        button.setMinimumHeight(dp(48));
+        button.setPadding(dp(18), dp(6), dp(18), dp(6));
+        button.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_cancel, 0, 0, 0);
+        button.setCompoundDrawablePadding(dp(6));
+        ColorStateList colors = new ColorStateList(
+                new int[][]{{-android.R.attr.state_enabled}, {}}, new int[]{0xff606865, PINE});
+        button.setTextColor(colors);
+        button.setCompoundDrawableTintList(colors);
+        GradientDrawable capsule = round(WHITE, 32);
+        capsule.setStroke(dp(1), 0xffa1bdb4);
+        button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x22124e47), capsule, null));
+        button.setFocusable(true);
+        button.setOnClickListener(v -> session.cancel());
+        return button;
+    }
+
     private void render() {
+        if (session.foreground()) requestTaskNotifications();
         boolean busy = session.busy();
         getWindow().getDecorView().setKeepScreenOn(busy);
         if (busy) {
-            progressLabel.setText(session.message + (session.percent > 0 ? "  " + session.percent + "%" : ""));
-            progress.setIndeterminate(session.percent == 0);
-            progress.setProgress(session.percent);
-            enable(cancel, !session.stopping());
+            boolean stopping = session.stopping();
+            int percent = stopping ? 0 : session.percent;
+            progressLabel.setText(session.message + (percent > 0 ? "  " + percent + "%" : ""));
+            progress.setIndeterminate(percent == 0);
+            progress.setProgress(percent);
+            enable(cancel, !stopping);
             if (wasBusy) return;
         }
         wasBusy = busy;
@@ -388,9 +455,9 @@ public final class MainActivity extends Activity {
 
     private void changeMode(boolean editing) {
         if (editing != session.editing) {
-            drafts[session.editing ? 1 : 0] = prompt.getText().toString();
+            session.drafts[session.editing ? 1 : 0] = prompt.getText().toString();
             session.editing = editing;
-            prompt.setText(drafts[editing ? 1 : 0]);
+            prompt.setText(session.drafts[editing ? 1 : 0]);
         }
         render();
     }

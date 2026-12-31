@@ -15,6 +15,14 @@
 
 大尺寸更耗时，内存不足时请切回 512 × 512。推理在 CPU 上运行，实际速度取决于设备和温度。卸载应用或清除应用数据会移除应用内的模型。
 
+## 后台运行和通知
+
+下载或导入模型、生成或编辑图片、下载应用更新包时，绘光会启动 Android 前台服务。切换应用或锁屏后，展开通知即可查看进度、取消任务，点通知可回到绘光。通知不会显示提示词或照片。任务结束后，绘光会移除进度通知并释放唤醒锁。
+
+Android 13 及以上版本请允许绘光发送通知。如果拒绝，任务仍可运行，但通知栏不会显示进度。可在系统设置的应用通知中重新开启。[Android 通知权限说明](https://developer.android.com/develop/ui/compose/notifications/notification-permission)
+
+每次任务的 CPU 唤醒锁最多持有 1 小时，释放后任务仍可继续。强行停止应用、系统回收进程或触发[后台运行时限](https://developer.android.com/develop/background-work/services/fgs/timeout)仍可能中断任务。重新进入后，可点「下载模型」尝试断点续传。若页面已销毁，绘光会在进程存活期间为后台完成的任务保留结果最多 30 分钟。请及时返回并保存图片。
+
 ## 手动检查更新
 
 点顶部的「检查更新」后，绘光才会访问 GitHub Releases。应用不会在启动、回到前台或后台定时检查。发现新版时，确认下载后会校验 APK 的 SHA-256、包名、版本和签名，再由 Android 系统提示安装。若系统要求授权，请在设置中允许绘光安装应用，然后返回继续。
@@ -38,11 +46,11 @@
 
 [工作流](https://github.com/llklkl/dreamlite2-android/actions/workflows/build-apk.yml) 仅在推送 Git 标签时构建并自动创建对应的 [GitHub Release](https://github.com/llklkl/dreamlite2-android/releases)。普通分支推送和拉取请求不触发构建。CI 从标签去掉开头的 `v` 得到显示版本号，使用工作流运行编号加 2 作为 Android 内部版本号。重跑同一次构建时内部版本号不变。请用递增的 `v主版本.次版本.修订号` 标签发布，方便应用比较版本。
 
-在要构建的提交上创建并推送新标签，例如：
+在要构建的提交上创建并推送带注释的标签。工作流会把标签注释用作 Release 正文，请只写本次更新内容。
 
 ```sh
-git tag v1.0.4
-git push origin v1.0.4
+git tag -a v1.0.5 -m "本次更新内容"
+git push origin v1.0.5
 ```
 
 发布成功后，Release 附件包含 `dreamlite2.apk` 和 `dreamlite2.apk.sha256`。将两者下载到同一目录，运行 `sha256sum -c dreamlite2.apk.sha256` 即可核验。
@@ -68,6 +76,7 @@ GitHub 发布的 APK 使用独立的 CI 密钥。仓库的 Actions Secrets 分�
 
 - [SmokeTest](app/src/test/java/com/llklkl/dreamlite/SmokeTest.java) 在 Robolectric 的 Android 15 环境中检查首次启动、文件选择、输入校验、草稿恢复、错误处理和取消。可使用 `./gradlew :app:testDebugUnitTest` 运行。
 - [ManualUpdateTest](app/src/test/java/com/llklkl/dreamlite/ManualUpdateTest.java) 随上述命令运行，检查仅手动查询、取消下载、重试、安装授权、只读文件共享和签名比对。
+- [TaskServiceTest](app/src/test/java/com/llklkl/dreamlite/TaskServiceTest.java) 检查前台服务、通知权限、进度、取消操作、后台任务重连及唤醒锁释放。
 - [ReleaseClientTest](tests/ReleaseClientTest.java) 使用 JDK 11 和 org.json 模拟 GitHub 响应，覆盖版本比较、限流、重定向及下载校验。
 - [ModelStoreTest](tests/ModelStoreTest.java) 使用原始模型包测试中断、恢复、校验失败、导入和离线重启。HTTP 交互由测试模拟。
 - [DreamTokenizerTest](tests/DreamTokenizerTest.java) 使用解包目录中的真实词表及模板验证分词和超长截断。

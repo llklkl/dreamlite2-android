@@ -15,8 +15,8 @@ fi
 
 src=app/src/main
 pkg=com.llklkl.dreamlite
-version_code=${DREAMLITE_VERSION_CODE-5}
-version_name=${DREAMLITE_VERSION_NAME:-1.0.3}
+version_code=${DREAMLITE_VERSION_CODE-6}
+version_name=${DREAMLITE_VERSION_NAME:-1.0.4}
 if [[ ! "$version_code" =~ ^[1-9][0-9]{0,9}$ ]] || (( version_code > 2100000000 )); then
     echo 'DREAMLITE_VERSION_CODE must be an integer from 1 to 2100000000.' >&2
     exit 1

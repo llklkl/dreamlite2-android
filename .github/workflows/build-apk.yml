@@ -112,5 +112,5 @@ jobs:
 
           gh release create --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "绘光 $GITHUB_REF_NAME" \
-            --notes "下载 dreamlite2.apk 安装。从 v1.0.3 起，绘光使用 com.llklkl.dreamlite 和固定 CI 签名，后续可直接覆盖升级。旧版 com.llklkl.dreamlite.test 可与新版并存，无法直接覆盖，模型需重新下载或导入。若已安装同包名但签名不同的本地版，请先备份模型包再卸载本地版。" \
+            --notes-from-tag \
             -- "$GITHUB_REF_NAME" dreamlite2.apk dreamlite2.apk.sha256
