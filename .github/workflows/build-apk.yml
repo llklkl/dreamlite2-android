@@ -110,7 +110,19 @@ jobs:
             exit 1
           fi
 
+          # The release job has no checkout. Fetch the annotation from the Git API.
+          git_api="repos/$GITHUB_REPOSITORY/git"
+          tag_path=$(jq -rn --arg tag "$GITHUB_REF_NAME" '$tag | split("/") | map(@uri) | join("/")')
+          ref=$(gh api "$git_api/ref/tags/$tag_path")
+          sha=$(jq -er '.object.sha' <<< "$ref")
+          if jq -e '.object.type == "tag"' <<< "$ref" >/dev/null; then
+            notes=$(gh api "$git_api/tags/$sha" | jq -r '.message' |
+              sed -E '/^-----BEGIN (PGP SIGNATURE|PGP MESSAGE|SSH SIGNATURE|SIGNED MESSAGE)-----/,$d')
+          else
+            notes=$(gh api "$git_api/commits/$sha" | jq -r '.message | split("\n")[0]')
+          fi
+
           gh release create --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "绘光 $GITHUB_REF_NAME" \
-            --notes-from-tag \
+            --notes "$notes" \
             -- "$GITHUB_REF_NAME" dreamlite2.apk dreamlite2.apk.sha256
