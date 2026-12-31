@@ -25,7 +25,11 @@ Android 13 及以上版本请允许绘光发送通知。如果拒绝，任务仍
 
 ## 手动检查更新
 
-点顶部的「检查更新」后，绘光才会访问 GitHub Releases。应用不会在启动、回到前台或后台定时检查。发现新版时，确认下载后会校验 APK 的 SHA-256、包名、版本和签名，再由 Android 系统提示安装。若系统要求授权，请在设置中允许绘光安装应用，然后返回继续。
+点顶部的「检查更新」后，绘光才会访问 GitHub Releases。应用不会在启动、回到前台或后台定时检查。
+
+1. 发现新版后点「下载更新」。绘光会校验 APK 的 SHA-256、包名、版本和签名，通过后保存到系统「下载」目录。
+2. 先保存作品，再点「打开下载目录」，按提示的文件名找到 APK，点它并按照系统提示安装。如果设备无法直接打开下载列表，可在文件管理器中进入「下载」（Download）。选择「稍后」也会保留文件。
+3. 绘光无需申请安装应用或管理所有文件的权限。部分手机会要求为打开 APK 的文件管理器[允许来自此来源的应用](https://support.google.com/pixelphone/answer/7391672?hl=zh-Hans)。安装完成后可自行删除下载的 APK。
 
 从 v1.0.3 起，GitHub 发布的包名为 `com.llklkl.dreamlite`，沿用固定 CI 签名。后续版本可覆盖安装并保留模型。
 
@@ -49,8 +53,8 @@ Android 13 及以上版本请允许绘光发送通知。如果拒绝，任务仍
 在要构建的提交上创建并推送带注释的标签。工作流会把标签注释用作 Release 正文，请只写本次更新内容。
 
 ```sh
-git tag -a v1.0.5 -m "本次更新内容"
-git push origin v1.0.5
+git tag -a v1.0.6 -m "本次更新内容"
+git push origin v1.0.6
 ```
 
 发布成功后，Release 附件包含 `dreamlite2.apk` 和 `dreamlite2.apk.sha256`。将两者下载到同一目录，运行 `sha256sum -c dreamlite2.apk.sha256` 即可核验。
@@ -75,7 +79,7 @@ GitHub 发布的 APK 使用独立的 CI 密钥。仓库的 Actions Secrets 分�
 ### 验证
 
 - [SmokeTest](app/src/test/java/com/llklkl/dreamlite/SmokeTest.java) 在 Robolectric 的 Android 15 环境中检查首次启动、文件选择、输入校验、草稿恢复、错误处理和取消。可使用 `./gradlew :app:testDebugUnitTest` 运行。
-- [ManualUpdateTest](app/src/test/java/com/llklkl/dreamlite/ManualUpdateTest.java) 随上述命令运行，检查仅手动查询、取消下载、重试、安装授权、只读文件共享和签名比对。
+- [ManualUpdateTest](app/src/test/java/com/llklkl/dreamlite/ManualUpdateTest.java) 随上述命令运行，检查手动查询、取消下载、重试、签名比对、保存更新包和打开下载列表。
 - [TaskServiceTest](app/src/test/java/com/llklkl/dreamlite/TaskServiceTest.java) 检查前台服务、通知权限、进度、取消操作、后台任务重连及唤醒锁释放。
 - [ReleaseClientTest](tests/ReleaseClientTest.java) 使用 JDK 11 和 org.json 模拟 GitHub 响应，覆盖版本比较、限流、重定向及下载校验。
 - [ModelStoreTest](tests/ModelStoreTest.java) 使用原始模型包测试中断、恢复、校验失败、导入和离线重启。HTTP 交互由测试模拟。

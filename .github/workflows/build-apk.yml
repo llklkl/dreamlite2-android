@@ -61,7 +61,11 @@ jobs:
           grep -Fx "application-label:'绘光'" <<< "$manifest"
           grep -F "launchable-activity: name='com.llklkl.dreamlite.MainActivity'" <<< "$manifest"
           tree=$("$tools/aapt2" dump xmltree dreamlite2.apk --file AndroidManifest.xml)
-          grep -F ':authorities(' <<< "$tree" | grep -F '"com.llklkl.dreamlite.updates"'
+          if grep -F -e 'android.permission.REQUEST_INSTALL_PACKAGES' \
+              -e 'UpdateProvider' -e 'com.llklkl.dreamlite.updates' <<< "$tree"; then
+            echo "::error::APK 仍声明安装应用权限或旧版更新文件提供程序。"
+            exit 1
+          fi
 
       - id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

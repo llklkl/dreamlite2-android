@@ -501,10 +501,6 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int resultCode, Intent data) {
         super.onActivityResult(request, resultCode, data);
-        if (request == UpdateSession.INSTALL_SETTINGS) {
-            session.updates.settingsReturned();
-            return;
-        }
         if (resultCode != RESULT_OK || data == null || session.busy()) return;
         Uri uri = data.getData();
         if (uri == null || !"content".equals(uri.getScheme())) return;

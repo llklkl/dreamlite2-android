@@ -2,22 +2,23 @@ package com.llklkl.dreamlite;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.DownloadManager;
+import android.content.ActivityNotFoundException;
 import android.content.Context;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Handler;
 import android.os.Looper;
 import android.widget.ProgressBar;
 
 import java.io.File;
-import java.io.FileNotFoundException;
 import java.util.Locale;
 
-/** A single user-initiated update. Only a resumed Activity can display UI or launch installation. */
+/** A user-initiated update. The file manager handles opening the saved APK. */
 final class UpdateSession {
-    static final int INSTALL_SETTINGS = 12;
     private enum Step {
-        IDLE, CHECKING, CURRENT, AVAILABLE, DOWNLOADING, READY, SETTINGS, RETURNED,
-        CHECK_ERROR, DOWNLOAD_ERROR, INSTALL_ERROR
+        IDLE, CHECKING, CURRENT, AVAILABLE, DOWNLOADING, SAVING, READY, MANUAL,
+        CHECK_ERROR, DOWNLOAD_ERROR
     }
 
     private final Context app;
@@ -28,7 +29,7 @@ final class UpdateSession {
     private Step step = Step.IDLE;
     private String currentVersion, error;
     private ReleaseClient.Release release;
-    private File apk;
+    private String savedName;
     private int percent;
     private ReleaseClient client;
     private Thread worker;
@@ -39,7 +40,7 @@ final class UpdateSession {
         this.app = app;
     }
 
-    boolean downloading() { return step == Step.DOWNLOADING; }
+    boolean downloading() { return step == Step.DOWNLOADING || step == Step.SAVING; }
 
     void attach(Activity host) {
         activity = host;
@@ -63,7 +64,9 @@ final class UpdateSession {
         try {
             currentVersion = app.getPackageManager().getPackageInfo(app.getPackageName(), 0).versionName;
         } catch (PackageManager.NameNotFoundException e) {
-            fail(Step.CHECK_ERROR, "无法读取当前应用版本。");
+            step = Step.CHECK_ERROR;
+            error = "无法读取当前应用版本。";
+            render();
             return;
         }
         start(null);
@@ -78,31 +81,15 @@ final class UpdateSession {
         render();
         String version = currentVersion;
         worker = new Thread(() -> {
-            File target = null;
             try {
                 if (download == null) {
                     ReleaseClient.Release found = request.check(version);
                     main.post(() -> finish(request, found, null, null));
                 } else {
-                    target = UpdateInstaller.target(app);
-                    request.download(download, target, value -> {
-                        if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
-                        main.post(() -> {
-                            if (request == client) {
-                                percent = value;
-                                notification.update(percent >= 100 ? "正在校验安装包" : "正在下载绘光 " + download.version,
-                                        percent, false);
-                                displayProgress();
-                            }
-                        });
-                    });
-                    if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
-                    UpdateInstaller.verify(app, target, download.version);
-                    File verified = target;
-                    main.post(() -> finish(request, download, verified, null));
+                    String name = downloadAndSave(request, download);
+                    main.post(() -> finish(request, download, name, null));
                 }
             } catch (Exception e) {
-                if (target != null) target.delete();
                 String message = e.getMessage();
                 main.post(() -> finish(request, download, null,
                         message == null ? "请稍后重试。" : message));
@@ -118,6 +105,35 @@ final class UpdateSession {
         }
     }
 
+    private String downloadAndSave(ReleaseClient request, ReleaseClient.Release download) throws Exception {
+        File target = UpdatePackage.target(app);
+        try {
+            request.download(download, target, value -> {
+                if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
+                main.post(() -> {
+                    if (request != client) return;
+                    percent = value;
+                    notification.update(percent >= 100 ? "正在校验安装包" : "正在下载绘光 " + download.version,
+                            percent, false);
+                    displayProgress();
+                });
+            });
+            if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
+            UpdatePackage.verify(app, target, download.version);
+            if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
+            main.post(() -> {
+                if (request != client) return;
+                step = Step.SAVING;
+                notification.update("正在保存到下载目录", 0, false);
+                displayProgress();
+            });
+            return UpdatePackage.save(app, target, download.version);
+        } finally {
+            // Only the private staging file belongs to this session.
+            target.delete();
+        }
+    }
+
     private void endDownload() {
         if (notification == null) return;
         notification.close();
@@ -125,12 +141,8 @@ final class UpdateSession {
         if (onDownloadEnded != null) onDownloadEnded.run();
     }
 
-    private void finish(ReleaseClient request, ReleaseClient.Release result, File verified, String problem) {
-        // A cancelled request must not affect a subsequent check or leave a verified APK behind.
-        if (request != client) {
-            if (verified != null) verified.delete();
-            return;
-        }
+    private void finish(ReleaseClient request, ReleaseClient.Release result, String name, String problem) {
+        if (request != client) return;
         client = null;
         worker = null;
         if (problem != null) {
@@ -138,8 +150,8 @@ final class UpdateSession {
             step = step == Step.CHECKING ? Step.CHECK_ERROR : Step.DOWNLOAD_ERROR;
         } else {
             release = result;
-            apk = verified;
-            step = verified != null ? Step.READY : result != null ? Step.AVAILABLE : Step.CURRENT;
+            savedName = name;
+            step = name != null ? Step.READY : result != null ? Step.AVAILABLE : Step.CURRENT;
         }
         endDownload();
         render();
@@ -150,56 +162,28 @@ final class UpdateSession {
         if (client != null) client.cancel();
         worker = null;
         client = null;
-        if (apk != null) apk.delete();
-        apk = null;
+        savedName = null;
         release = null;
         step = Step.IDLE;
         endDownload();
         closeDialog();
     }
 
-    void settingsReturned() {
-        if (step != Step.SETTINGS) return;
-        step = Step.RETURNED;
-        render();
-    }
-
-    private void install(boolean fromSettings) {
-        if (activity == null || apk == null) return;
+    private void openDownloads() {
+        if (activity == null || step != Step.READY) return;
         try {
-            if (UpdateInstaller.allowed(activity)) {
-                UpdateInstaller.install(activity, apk);
-                apk = null; // The system installer may still be reading the file.
-                cancel();
-            } else if (fromSettings) {
-                fail(Step.INSTALL_ERROR, "尚未授权绘光安装应用。请在系统设置中允许此来源。");
-            } else {
-                step = Step.SETTINGS;
-                closeDialog();
-                UpdateInstaller.openSettings(activity, INSTALL_SETTINGS);
-            }
-        } catch (FileNotFoundException e) {
-            apk = null;
-            fail(Step.DOWNLOAD_ERROR, "安装包已被清理，请点击重试重新下载。");
-        } catch (Exception e) {
-            fail(Step.INSTALL_ERROR, "无法打开系统安装程序。请检查安装权限和设备限制。");
+            activity.startActivity(new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS));
+            cancel();
+        } catch (ActivityNotFoundException | SecurityException e) {
+            step = Step.MANUAL;
+            render();
         }
-    }
-
-    private void fail(Step reason, String message) {
-        error = message;
-        step = reason;
-        render();
     }
 
     private void render() {
         closeDialog();
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
-        if (step == Step.IDLE || step == Step.SETTINGS) return;
-        if (step == Step.RETURNED) {
-            install(true);
-            return;
-        }
+        if (step == Step.IDLE) return;
         AlertDialog.Builder box = new AlertDialog.Builder(activity)
                 .setOnCancelListener(d -> cancel());
         String current = "当前版本 " + currentVersion;
@@ -215,11 +199,13 @@ final class UpdateSession {
             case AVAILABLE:
                 box.setTitle("发现新版本")
                         .setMessage(current + "\n最新版本 " + release.version + "\n安装包 "
-                                + String.format(Locale.ROOT, "%.1f MB", release.size / 1_000_000d))
+                                + String.format(Locale.ROOT, "%.1f MB", release.size / 1_000_000d)
+                                + "\n校验通过后，安装包会保存到系统「下载」目录。")
                         .setPositiveButton("下载更新", (d, which) -> start(release))
                         .setNegativeButton("暂不更新", (d, which) -> cancel());
                 break;
             case DOWNLOADING:
+            case SAVING:
                 progress = new ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal);
                 int inset = Math.round(24 * activity.getResources().getDisplayMetrics().density);
                 progress.setPadding(inset, 0, inset, 0);
@@ -227,22 +213,24 @@ final class UpdateSession {
                         .setNegativeButton("取消", (d, which) -> cancel());
                 break;
             case READY:
-                box.setTitle("安装更新").setMessage("绘光 " + release.version
-                                + " 已通过校验。请先保存作品，再按系统提示确认安装。如需授权，请允许绘光安装应用。")
-                        .setPositiveButton("立即安装", (d, which) -> install(false))
-                        .setNegativeButton("取消", (d, which) -> cancel());
+                box.setTitle("更新包已保存").setMessage("安装包已通过校验。请先保存作品，再到「下载」目录点击以下文件安装更新。\n\n"
+                                + savedName)
+                        .setPositiveButton("打开下载目录", (d, which) -> openDownloads())
+                        .setNegativeButton("稍后", (d, which) -> cancel());
+                break;
+            case MANUAL:
+                box.setTitle("请手动打开下载目录").setMessage("请在文件管理器中打开「下载」目录，点击以下文件安装更新。\n\n"
+                                + savedName)
+                        .setPositiveButton("知道了", (d, which) -> cancel());
                 break;
             case CHECK_ERROR:
             case DOWNLOAD_ERROR:
-            case INSTALL_ERROR:
-                box.setTitle(step == Step.CHECK_ERROR ? "检查更新失败"
-                                : step == Step.DOWNLOAD_ERROR ? "下载更新失败" : "安装更新失败")
+                box.setTitle(step == Step.CHECK_ERROR ? "检查更新失败" : "下载更新失败")
                         .setMessage(error)
                         .setNegativeButton("返回", (d, which) -> cancel())
                         .setPositiveButton("重试", (d, which) -> {
                             if (step == Step.CHECK_ERROR) check();
                             else if (step == Step.DOWNLOAD_ERROR) start(release);
-                            else install(false);
                         });
                 break;
             default:
@@ -254,6 +242,11 @@ final class UpdateSession {
 
     private void displayProgress() {
         if (progress == null || dialog == null) return;
+        if (step == Step.SAVING) {
+            progress.setIndeterminate(true);
+            dialog.setMessage("正在保存到下载目录…");
+            return;
+        }
         progress.setProgress(percent);
         dialog.setMessage(percent >= 100 ? "正在校验安装包…" : "绘光 " + release.version + " · " + percent + "%");
     }
