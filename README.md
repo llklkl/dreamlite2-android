@@ -6,10 +6,12 @@
 
 1. 在 Android 10 或以上的 64 位设备上打开 `dist/dreamlite2.apk` 安装。支持 arm64-v8a 和 x86_64。首次建议预留至少 1.6 GB 可用存储，生成时另需足够的运行内存。
 2. 打开「绘光」，通过 Wi-Fi 下载约 1.39 GB 的模型。也可以在电脑上[下载同一模型包](https://huggingface.co/Tommyksjw82/DreamLite2-mobile-android-onnx/resolve/69849c5be0a12639c27c268583a8a4fed799a6c1/DreamLite2-android-model-v1.bin)，传到手机后在应用里导入原始 `.bin` 文件，无需解压。导入时原文件和应用内的模型会各占一份空间。
-3. 模型就绪后可开启飞行模式。选择「文生图」，从 512 × 512 开始，试试 `A small red sailboat on a calm alpine lake, sunrise, watercolor`。
-4. 选择「单图编辑」，选取本地照片，用英文描述改动。例如，选一张白天的风景照，输入 `Turn the sky into a sunset, keep the landscape unchanged`。输入照片会居中裁切为正方形，原文件保持不变。也可以对上一次结果点「继续编辑」。点「保存到相册」会在 `Pictures/Huiguang` 生成 PNG。
+3. 模型就绪后可开启飞行模式。选择「文生图」，从 512 × 512 开始，试试「一只橘猫坐在雪地里」。
+4. 选择「单图编辑」，选取本地照片，描述想要的改动。例如，选一张杯子的照片，输入「把杯子的颜色改成蓝色」。输入照片会居中裁切为正方形，原文件保持不变。也可以对上一次结果点「继续编辑」。点「保存到相册」会在 `Pictures/Huiguang` 生成 PNG。
 
-当前模型要求**英文提示词**。中文界面中的示例可以直接使用。大尺寸更耗时，内存不足时请切回 512 × 512。推理在 CPU 上运行，实际速度取决于设备和温度。卸载应用或清除应用数据会移除应用内的模型。
+从 1.0.1 起，支持直接输入中文、英文或中英混合提示词。应用把原文交给模型，无需翻译服务。社区转换版的说明推荐使用英文，实测简单中文也能生成和编辑图片。复杂提示词效果不佳时，可简化描述或改用英文。使用同一签名覆盖升级可复用已下载的模型。
+
+大尺寸更耗时，内存不足时请切回 512 × 512。推理在 CPU 上运行，实际速度取决于设备和温度。卸载应用或清除应用数据会移除应用内的模型。
 
 ## 模型和依赖
 
@@ -37,4 +39,4 @@
 - [SmokeTest](app/src/test/java/com/llklkl/dreamlite/SmokeTest.java) 在 Robolectric 的 Android 15 环境中检查首次启动、文件选择、输入校验、草稿恢复、错误处理和取消。可使用 `./gradlew :app:testDebugUnitTest` 运行。
 - [ModelStoreTest](tests/ModelStoreTest.java) 使用原始模型包测试中断、恢复、校验失败、导入和离线重启。HTTP 交互由测试模拟。
 - [DreamTokenizerTest](tests/DreamTokenizerTest.java) 使用解包目录中的真实词表及模板验证分词和超长截断。
-- [tests/run-pipeline.sh](tests/run-pipeline.sh) 在桌面 JVM 上调用应用的推理代码，生成一只红杯子，再以第一张图为输入将杯子改为蓝色。需要将 `ORT_JAR` 和 `JSON_JAR` 分别指向桌面版 ONNX Runtime 1.32.0 和 org.json 的 JAR，参数为解包后的模型目录、结果目录和边长，如 `./tests/run-pipeline.sh /path/to/model /tmp/huiguang 512`。该测试不经过 Android 的图片选择器或相册。
+- [tests/run-pipeline.sh](tests/run-pipeline.sh) 在桌面 JVM 上调用应用的推理代码，生成一只红杯子，再以第一张图为输入将杯子改为蓝色。需要将 `ORT_JAR` 和 `JSON_JAR` 分别指向桌面版 ONNX Runtime 1.32.0 和 org.json 的 JAR，参数为解包后的模型目录、结果目录和边长。使用 `DREAMLITE_PROMPT_LANG=zh ./tests/run-pipeline.sh /path/to/model /tmp/huiguang 512` 测试中文，去掉环境变量则测试英文。该测试不经过 Android 的图片选择器或相册。

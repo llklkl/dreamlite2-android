@@ -40,7 +40,7 @@ if [[ -d "$src/res" ]]; then
     resources+=("$work/res.zip")
 fi
 "$bt/aapt2" link -I "$android" --manifest "$work/AndroidManifest.xml" \
-    --min-sdk-version 29 --target-sdk-version 35 --version-code 1 --version-name 1.0.0 \
+    --min-sdk-version 29 --target-sdk-version 35 --version-code 2 --version-name 1.0.1 \
     --java "$work/gen" -o "$work/app.apk" "${resources[@]}"
 
 find "$src/java" "$work/gen" -name '*.java' -print0 |

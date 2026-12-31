@@ -21,11 +21,12 @@ public final class PipelineSmoke {
         } catch (InterruptedException expected) {
             System.out.println("Cancellation OK");
         }
-        int[] original = render(model, "A red ceramic mug on a wooden table, "
-                + "sunlight from a window, close-up photograph", null, size,
-                new File(output, "original.png"));
-        int[] edited = render(model, "Change the color of the mug to blue.", original,
-                size, new File(output, "edited.png"));
+        boolean chinese = "zh".equalsIgnoreCase(System.getenv("DREAMLITE_PROMPT_LANG"));
+        String prompt = chinese ? "木桌上有一个红色陶瓷马克杯，阳光从窗户照进来，特写照片"
+                : "A red ceramic mug on a wooden table, sunlight from a window, close-up photograph";
+        String edit = chinese ? "把杯子的颜色改成蓝色。" : "Change the color of the mug to blue.";
+        int[] original = render(model, prompt, null, size, new File(output, "original.png"));
+        int[] edited = render(model, edit, original, size, new File(output, "edited.png"));
         if (Arrays.equals(original, edited)) throw new AssertionError("Editing had no effect");
         System.out.println("Both inference modes completed. Inspect original.png and edited.png for quality.");
     }

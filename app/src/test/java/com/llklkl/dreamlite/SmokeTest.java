@@ -72,28 +72,34 @@ public class SmokeTest {
     @Test public void toggleEditWithDraftsAndRecreate() {
         assertTrue(find("文生图").isSelected());
         click("雪山湖泊");
-        assertTrue(find("mountain lake").isShown());
+        assertTrue(find("宁静的高山湖泊").isShown());
         click("单图编辑");
         assertTrue(find("单图编辑").isSelected());
         assertTrue(find("选择照片").isShown());
         click("改成水彩");
-        assertTrue(find("watercolor").isShown());
+        assertTrue(find("细腻的水彩画").isShown());
         click("768");
         assertTrue(find("768").isSelected());
         controller.recreate();
         activity = controller.get();
         ShadowLooper.idleMainLooper();
         assertTrue(find("768").isSelected());
-        assertTrue(find("watercolor").isShown());
+        assertTrue(find("细腻的水彩画").isShown());
         click("文生图");
-        assertTrue(find("mountain lake").isShown());
+        assertTrue(find("宁静的高山湖泊").isShown());
         assertFalse(find("选择照片").isShown());
         click("单图编辑");
         click("选择照片");
         assertDocumentPicker("image/*");
     }
 
-    @Test public void validationOnlyWithSimulatedReadyFlag() {
+    @Test public void acceptsChineseEnglishAndMixedPrompts() {
+        assertTrue(MainActivity.isValidPrompt("雪山与湖泊"));
+        assertTrue(MainActivity.isValidPrompt("一只戴着 red scarf 的猫"));
+        assertTrue(MainActivity.isValidPrompt("A cozy cottage by the sea"));
+    }
+
+    @Test public void rejectsEmptyAndPunctuationOnlyPromptsBeforeStartingWorker() {
         StudioSession session = session();
         assertFalse(session.ready);
         session.ready = true; // Expose generation controls without loading a model.
@@ -102,10 +108,13 @@ public class SmokeTest {
         assertFalse(find("首次使用").isShown());
         click("海边小屋");
         EditText prompt = (EditText) find("cottage");
-        prompt.setText("中文描述");
-        click("生成图片");
-        assertNotNull(prompt.getError());
-        assertFalse(session.busy());
+        for (String invalid : new String[]{"", "  \n\t", "！？。", " -- !? "}) {
+            prompt.setText(invalid);
+            prompt.setError(null);
+            click("生成图片");
+            assertNotNull(prompt.getError());
+            assertFalse(session.busy());
+        }
         click("单图编辑");
         click("开始编辑");
         assertDocumentPicker("image/*");
@@ -152,6 +161,7 @@ public class SmokeTest {
     private void assertDocumentPicker(String type) {
         Intent intent = shadowOf(activity).getNextStartedActivity();
         assertEquals(Intent.ACTION_OPEN_DOCUMENT, intent.getAction());
+        assertTrue(intent.getBooleanExtra(Intent.EXTRA_LOCAL_ONLY, false));
         assertEquals(type, intent.getType());
     }
 

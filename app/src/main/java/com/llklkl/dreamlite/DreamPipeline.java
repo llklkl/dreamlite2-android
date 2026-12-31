@@ -63,7 +63,7 @@ final class DreamPipeline {
         if (reference != null && reference.length != size * size)
             throw new IllegalArgumentException("参考图尺寸不匹配");
         if (prompt == null || prompt.trim().isEmpty())
-            throw new IllegalArgumentException("请输入英文提示词");
+            throw new IllegalArgumentException("请输入提示词");
         try (SessionOptions options = new SessionOptions()) {
             // Multiple networks are used consecutively. Don't retain their high-water marks.
             options.setCPUArenaAllocator(false);

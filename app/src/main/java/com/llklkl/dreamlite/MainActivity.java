@@ -41,11 +41,10 @@ public final class MainActivity extends Activity {
     private static final String CREDITS = "DreamLite2 Mobile  ·  ByteDance\n"
             + "社区 ONNX 8 位转换  ·  Tommyksjw82\n模型许可 CC BY-NC 4.0，仅限非商业使用。";
     private static final String[][] EXAMPLES = {
-            {"雪山湖泊", "A serene mountain lake at sunrise, snow-capped peaks in the distance, "
-                    + "morning mist drifting above the water, cinematic landscape photography"},
+            {"雪山湖泊", "日出时分，宁静的高山湖泊，远处是连绵的雪峰，湖面飘着薄雾，电影感风光摄影"},
             {"柯基宇航员", "A corgi astronaut looking out of a spaceship window at a glowing blue planet, soft light, detailed fur"},
             {"海边小屋", "A little white cottage by the sea, wildflowers in the foreground, sunny summer day, gouache painting"},
-            {"改成水彩", "Turn this image into a delicate watercolor painting on textured paper. Keep the original composition."},
+            {"改成水彩", "将这张照片改成细腻的水彩画，保留原有构图，突出水彩纸的纹理"},
             {"换成黄昏", "Change the lighting to warm golden hour at sunset. Keep the subjects and composition unchanged."},
             {"铅笔素描", "Turn this image into a detailed graphite pencil sketch on white paper."}
     };
@@ -237,7 +236,7 @@ public final class MainActivity extends Activity {
         promptBox.setPadding(dp(14), dp(14), dp(14), dp(12));
         LinearLayout title = row();
         title.addView(text("提示词", 16, INK, true), weight());
-        title.addView(text("仅支持英文", 12, SUBTLE, false));
+        title.addView(text("中文 / English", 12, SUBTLE, false));
         promptBox.addView(title);
         prompt = field(16, 1000);
         prompt.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
@@ -336,7 +335,7 @@ public final class MainActivity extends Activity {
         original.setImageBitmap(session.source);
         original.setVisibility(session.source == null ? View.GONE : View.VISIBLE);
         pick.setText(session.source == null ? "＋  选择照片" : "更换照片");
-        prompt.setHint(session.editing ? "用英文描述要修改的内容，或点选下方示例" : "用英文描绘你想象的画面，或点选下方示例");
+        prompt.setHint(session.editing ? "描述想修改的内容，或点选下方示例" : "描绘你想象的画面，或点选下方示例");
         for (int i = 0; i < examples.length; i++) examples[i].setText(EXAMPLES[i + (session.editing ? 3 : 0)][0]);
         output.setVisibility(session.result == null ? View.GONE : View.VISIBLE);
         preview.setImageBitmap(session.result);
@@ -369,16 +368,19 @@ public final class MainActivity extends Activity {
         render();
     }
 
+    static boolean isValidPrompt(String value) {
+        return value != null && value.codePoints().anyMatch(Character::isLetterOrDigit);
+    }
+
     private void generate() {
         String value = prompt.getText().toString().trim();
         if (session.editing && session.source == null) {
             choose(PHOTO);
             return;
         }
-        if (!value.matches("(?s).*[a-zA-Z].*") || value.codePoints().anyMatch(
-                c -> Character.UnicodeScript.of(c) == Character.UnicodeScript.HAN)) {
+        if (!isValidPrompt(value)) {
             prompt.requestFocus();
-            prompt.setError("请输入英文提示词，也可以点选示例");
+            prompt.setError("请输入中文或英文提示词，也可以点选示例");
             return;
         }
         String number = seed.getText().toString().trim();
@@ -414,7 +416,8 @@ public final class MainActivity extends Activity {
 
     private void about() {
         String details = "模型就绪后可离线使用。生成和编辑只在本机进行。\n\n"
-                + "请使用英文提示词，点选示例可直接填入。单图编辑会居中裁剪原图。"
+                + "可直接输入中文、英文或中英混合提示词。中文效果不理想时，可以试试英文。"
+                + "点选示例可直接填入。单图编辑会居中裁剪原图。"
                 + "建议先用 512 尺寸测试，生成速度取决于设备性能。\n\n"
                 + "离线导入需选择完整的 DreamLite2-android-model-v1.bin。\n\n" + CREDITS;
         show(new AlertDialog.Builder(this).setTitle("绘光  ·  模型说明").setMessage(details)
