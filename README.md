@@ -2,7 +2,7 @@
 
 在 Android 手机上用一句话生成图片或修改照片。无需登录，模型就绪后即可离线创作。提示词、照片和生成结果都留在设备上。
 
-**[下载最新版 APK][apk]**　·　[下载模型包（1.39 GB）][model]　·　[版本说明][releases]　·　[APK 校验文件][checksum]
+**[下载最新版 APK][apk]**　·　[下载模型包（1.39 GB）][model]　·　[版本说明][releases]　·　[APK 校验文件][checksum]　·　[应用截图](#应用截图)
 
 | 文生图 · 雪山湖泊 | 单图编辑 · 改成水彩 |
 | :---: | :---: |
@@ -19,6 +19,14 @@
 - **从文件导入**　如果手机无法连接 Hugging Face，可用能访问该站的电脑[下载模型包][model]，把 `DreamLite2-android-model-v1.bin` 原样传到手机，点「从文件导入模型包 (.bin)」。无需解压。导入时原文件和应用内的模型各占约 1.39 GB。
 
 看到「本地就绪」后，开启飞行模式也能使用。
+
+## 应用截图
+
+| 下载与导入模型 | 文生图结果 | 单图编辑结果 |
+| :---: | :---: | :---: |
+| [![模型未下载时的在线下载和本地文件导入入口](docs/images/app-setup.png)](docs/images/app-setup.png) | [![文生图页面的生成结果及继续编辑、保存到相册按钮](docs/images/app-generate.png)](docs/images/app-generate.png) | [![单图编辑页面的参考图与编辑结果](docs/images/app-edit.png)](docs/images/app-edit.png) |
+
+点击截图可查看原图。截图来自 Robolectric 的 Android 15 原生图形模式，模型在本地实际运行。界面中的耗时仅反映测试环境的表现。
 
 ## 生成、编辑与保存
 
