@@ -3,6 +3,7 @@ package com.llklkl.dreamlite;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.ImageDecoder;
@@ -26,6 +27,7 @@ final class StudioSession {
     private static StudioSession detached;
     private final Runnable expire = this::expireSession;
     private final Context app;
+    private final SharedPreferences settings;
     private final ContentResolver resolver;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ModelStore store;
@@ -46,6 +48,7 @@ final class StudioSession {
 
     StudioSession(Context app) {
         this.app = app;
+        settings = app.getSharedPreferences("inference", Context.MODE_PRIVATE);
         resolver = app.getContentResolver();
         store = new ModelStore(app.getFilesDir());
         updates = new UpdateSession(app);
@@ -97,6 +100,14 @@ final class StudioSession {
     boolean busy() { return worker != null; }
     boolean stopping() { return cancelled; }
 
+    boolean preferGpu() { return settings.getBoolean("preferGpu", true); }
+
+    void setPreferGpu(boolean value) {
+        if (busy() || preferGpu() == value) return;
+        settings.edit().putBoolean("preferGpu", value).apply();
+        notifyListener();
+    }
+
     void download() {
         start(TaskService.Kind.MODEL_DOWNLOAD, "准备下载模型", () -> {
             store.download(this::progress);
@@ -127,14 +138,20 @@ final class StudioSession {
     void generate(String prompt, long seed) {
         Bitmap photo = editing ? source : null;
         int resolution = size;
+        boolean preferGpu = preferGpu();
         start(editing ? TaskService.Kind.EDIT : TaskService.Kind.GENERATE, "正在加载 DreamLite2", () -> {
             long begin = SystemClock.elapsedRealtime();
-            Bitmap output = DreamEngine.generate(store.directory(), prompt, photo, resolution, seed, this::progress);
+            DreamEngine.Output output = DreamEngine.generate(store.directory(), prompt, photo, resolution,
+                    seed, preferGpu, this::progress);
             long seconds = Math.max(1, (SystemClock.elapsedRealtime() - begin) / 1000);
             return () -> {
-                result = output;
+                // Cancellation can arrive after the worker finishes but before this UI update.
+                if (cancelled) return;
+                result = output.image;
                 saved = false;
-                resultInfo = resolution + " × " + resolution + "   ·   种子 " + seed + "   ·   " + seconds + " 秒";
+                String backend = output.webGpu ? "WebGPU" : preferGpu ? "已回退至 CPU" : "CPU";
+                resultInfo = resolution + " × " + resolution + "  ·  种子 " + seed
+                        + "  ·  " + seconds + " 秒  ·  " + backend;
                 revealResult = true;
             };
         });
@@ -205,7 +222,8 @@ final class StudioSession {
     private void progress(String text, int value) throws InterruptedException {
         checkCancellation();
         long now = SystemClock.elapsedRealtime();
-        if (now - progressAt < 100 && value < 100) return;
+        // A reset to zero announces that the same job is restarting on CPU.
+        if (now - progressAt < 100 && value > 0 && value < 100) return;
         progressAt = now;
         main.post(() -> {
             if (cancelled) return;

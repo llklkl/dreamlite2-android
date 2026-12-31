@@ -14,12 +14,27 @@ public final class DreamEngine {
 
     public static Bitmap generate(File dir, String prompt, Bitmap reference, int size,
                                   long seed, Progress progress) throws Exception {
+        return generate(dir, prompt, reference, size, seed, true, progress).image;
+    }
+
+    static final class Output {
+        final Bitmap image;
+        final boolean webGpu;
+
+        Output(Bitmap image, boolean webGpu) {
+            this.image = image;
+            this.webGpu = webGpu;
+        }
+    }
+
+    static Output generate(File dir, String prompt, Bitmap reference, int size,
+                           long seed, boolean preferGpu, Progress progress) throws Exception {
         // Disable telemetry before the first native library initialization.
         Os.setenv("ORT_DISABLE_TELEMETRY", "1", true);
         DreamPipeline.checkSize(size);
         int[] source = reference == null ? null : squarePixels(reference, size);
-        int[] pixels = DreamPipeline.render(dir, prompt, source, size, seed, progress::update);
-        return Bitmap.createBitmap(pixels, size, size, Bitmap.Config.ARGB_8888);
+        DreamPipeline.Output output = DreamPipeline.render(dir, prompt, source, size, seed, preferGpu, progress::update);
+        return new Output(Bitmap.createBitmap(output.pixels, size, size, Bitmap.Config.ARGB_8888), output.webGpu);
     }
 
     private static int[] squarePixels(Bitmap source, int size) {

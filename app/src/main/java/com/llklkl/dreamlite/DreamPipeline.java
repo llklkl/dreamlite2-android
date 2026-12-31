@@ -4,6 +4,7 @@ import ai.onnxruntime.OnnxJavaType;
 import ai.onnxruntime.OnnxTensor;
 import ai.onnxruntime.OrtEnvironment;
 import ai.onnxruntime.OrtException;
+import ai.onnxruntime.OrtProvider;
 import ai.onnxruntime.OrtSession;
 import ai.onnxruntime.OrtSession.Result;
 import ai.onnxruntime.OrtSession.SessionOptions;
@@ -20,15 +21,31 @@ import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Random;
 import java.util.Set;
+import java.util.logging.Logger;
 import static java.util.Collections.singletonMap;
 
 /**
- * CPU inference for Tommyksjw82/DreamLite2-mobile-android-onnx, DLPK v1.
+ * Local WebGPU or CPU inference for Tommyksjw82/DreamLite2-mobile-android-onnx, DLPK v1.
  * All image arrays are square, row-major ARGB. No Android or network dependencies.
  */
 final class DreamPipeline {
     interface Progress {
         void update(String message, int percent) throws InterruptedException;
+    }
+
+    interface Attempt {
+        int[] run(boolean webGpu) throws Exception;
+    }
+
+    static final class Output {
+        final int[] pixels;
+        // WebGPU was enabled for this run. ORT may still place individual nodes on CPU.
+        final boolean webGpu;
+
+        private Output(int[] pixels, boolean webGpu) {
+            this.pixels = pixels;
+            this.webGpu = webGpu;
+        }
     }
 
     private static final int TEXT_WIDTH = 1024;
@@ -59,18 +76,64 @@ final class DreamPipeline {
 
     static int[] render(File dir, String prompt, int[] reference, int size, long seed,
                         Progress progress) throws Exception {
+        return render(dir, prompt, reference, size, seed, false, progress).pixels;
+    }
+
+    static Output render(File dir, String prompt, int[] reference, int size, long seed,
+                         boolean preferGpu, Progress progress) throws Exception {
         checkSize(size);
         if (reference != null && reference.length != size * size)
             throw new IllegalArgumentException("参考图尺寸不匹配");
         if (prompt == null || prompt.trim().isEmpty())
             throw new IllegalArgumentException("请输入提示词");
-        try (SessionOptions options = new SessionOptions()) {
-            // Multiple networks are used consecutively. Don't retain their high-water marks.
-            options.setCPUArenaAllocator(false);
-            options.setMemoryPatternOptimization(false);
-            options.setIntraOpNumThreads(Math.min(6, Runtime.getRuntime().availableProcessors()));
-            DreamPipeline pipeline = new DreamPipeline(dir, size, options, progress);
-            return pipeline.run(prompt, reference, seed);
+        return runWithFallback(preferGpu, progress, webGpu -> {
+            if (webGpu && !OrtEnvironment.getAvailableProviders().contains(OrtProvider.WEBGPU))
+                throw new UnsupportedOperationException("WebGPU 不可用");
+            // All sessions and options are closed before a retry. Start from the same
+            // seed and original image so no partial GPU output can leak into the CPU run.
+            try (SessionOptions options = new SessionOptions()) {
+                options.setCPUArenaAllocator(false);
+                options.setMemoryPatternOptimization(false);
+                options.setIntraOpNumThreads(Math.min(6, Runtime.getRuntime().availableProcessors()));
+                if (webGpu) options.addWebGPU(Collections.emptyMap());
+                DreamPipeline pipeline = new DreamPipeline(dir, size, options, progress);
+                return pipeline.run(prompt, reference, seed);
+            }
+        });
+    }
+
+    static Output runWithFallback(boolean preferGpu, Progress progress, Attempt attempt)
+            throws Exception {
+        checkCancellation();
+        if (!preferGpu) return new Output(attempt.run(false), false);
+        try {
+            return new Output(attempt.run(true), true);
+        } catch (OrtException | UnsupportedOperationException | IllegalStateException
+                 | ArithmeticException | LinkageError gpuFailure) {
+            checkCancellation();
+            String reason = gpuFailure.getClass().getSimpleName();
+            if (gpuFailure instanceof OrtException) {
+                OrtException.OrtErrorCode code = ((OrtException) gpuFailure).getCode();
+                switch (code) {
+                    case ORT_MODEL_LOAD_CANCELED:
+                    case ORT_NO_SUCHFILE:
+                    case ORT_NO_MODEL:
+                    case ORT_INVALID_PROTOBUF:
+                        throw gpuFailure;
+                    default:
+                        reason = code.name();
+                }
+            }
+            // Do not log prompts, paths or tensor data from native exceptions.
+            Logger.getLogger(DreamPipeline.class.getName()).warning("WebGPU -> CPU: " + reason);
+            progress.update("GPU 加速不可用，已切换到 CPU", 0);
+            checkCancellation();
+            try {
+                return new Output(attempt.run(false), false);
+            } catch (Exception | LinkageError cpuFailure) {
+                if (cpuFailure != gpuFailure) cpuFailure.addSuppressed(gpuFailure);
+                throw cpuFailure;
+            }
         }
     }
 
@@ -89,13 +152,17 @@ final class DreamPipeline {
         return result;
     }
 
-    private void report(String message, int percent) throws InterruptedException {
+    private static void checkCancellation() throws InterruptedException {
         if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
+    }
+
+    private void report(String message, int percent) throws InterruptedException {
+        checkCancellation();
         progress.update(message, percent);
     }
 
     private OrtSession open(String graph) throws OrtException, InterruptedException {
-        if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
+        checkCancellation();
         return env.createSession(new File(dir, graph + ".onnx").getAbsolutePath(), options);
     }
 

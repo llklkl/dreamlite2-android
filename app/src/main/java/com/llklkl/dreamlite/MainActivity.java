@@ -61,7 +61,7 @@ public final class MainActivity extends Activity {
     private ProgressBar progress;
     private ImageView original, preview;
     private EditText prompt, seed;
-    private TextView[] modes, sizes;
+    private TextView[] modes, sizes, backends;
     private final TextView[] examples = new TextView[3];
     private boolean notificationPermissionChecked;
     private boolean wasBusy;
@@ -338,6 +338,11 @@ public final class MainActivity extends Activity {
         seedRow.addView(seed, spaced());
         seedRow.addView(action("清空", 13, PINE, WHITE, v -> seed.setText("")));
         add(controls, seedRow, 9);
+        add(controls, text("推理方式", 15, INK, true), 10);
+        LinearLayout inference = column();
+        backends = segment(inference, new String[]{"GPU 优先", "仅 CPU"}, i -> session.setPreferGpu(i == 0));
+        add(controls, inference, 10);
+        add(controls, text("GPU 加速失败时会自动切换到 CPU。", 12, SUBTLE, false), 8);
         add(editor, controls, 14);
         body.addView(editor);
     }
@@ -424,6 +429,7 @@ public final class MainActivity extends Activity {
         enable(editor, !busy);
         enable(output, !busy);
         select(modes, session.editing ? 1 : 0);
+        select(backends, session.preferGpu() ? 0 : 1);
         for (int i = 0; i < SIZES.length; i++) if (SIZES[i] == session.size) select(sizes, i);
         reference.setVisibility(session.editing ? View.VISIBLE : View.GONE);
         original.setImageBitmap(session.source);
@@ -513,6 +519,8 @@ public final class MainActivity extends Activity {
                 + "可直接输入中文、英文或中英混合提示词。中文效果不理想时，可以试试英文。"
                 + "点选示例可直接填入。单图编辑会居中裁剪原图。"
                 + "建议先用 512 尺寸测试，生成速度取决于设备性能。\n\n"
+                + "默认优先使用 WebGPU，部分运算可能由 CPU 完成。加速失败时会用相同种子在 CPU 上重试。"
+                + "若遇到兼容性问题，可在「推理方式」中选择「仅 CPU」。\n\n"
                 + "离线导入需选择完整的 DreamLite2-android-model-v1.bin。\n\n" + CREDITS;
         show(new AlertDialog.Builder(this).setTitle("绘光  ·  模型说明").setMessage(details)
                 .setPositiveButton("知道了", null).create());

@@ -42,6 +42,7 @@ import static org.robolectric.Shadows.shadowOf;
 @SQLiteMode(SQLiteMode.Mode.LEGACY)
 public class TaskServiceTest {
     private static CountDownLatch entered, release;
+    private static boolean requestedGpu, fallback;
     private Application app;
     private ActivityController<MainActivity> screen;
     private ServiceController<TaskService> service;
@@ -57,17 +58,23 @@ public class TaskServiceTest {
 
     @Implements(value = DreamEngine.class, isInAndroidSdk = false)
     public static class Engine {
-        @Implementation protected static Bitmap generate(File dir, String prompt, Bitmap reference,
-                int size, long seed, DreamEngine.Progress progress) throws Exception {
+        @Implementation protected static DreamEngine.Output generate(File dir, String prompt, Bitmap reference,
+                int size, long seed, boolean preferGpu, DreamEngine.Progress progress) throws Exception {
+            requestedGpu = preferGpu;
+            if (fallback) {
+                progress.update("正在绘制", 37);
+                progress.update("已切换到 CPU", 0);
+            }
             entered.countDown();
             release.await(10, TimeUnit.SECONDS);
-            return Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888);
+            return new DreamEngine.Output(Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888), preferGpu && !fallback);
         }
     }
 
     @Before public void launch() {
         entered = new CountDownLatch(1);
         release = new CountDownLatch(1);
+        fallback = false;
         app = RuntimeEnvironment.getApplication();
         shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS);
         session = open();
@@ -132,6 +139,7 @@ public class TaskServiceTest {
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS);
         session.generate("本地提示词", 37);
         assertTrue(entered.await(3, TimeUnit.SECONDS));
+        assertTrue(requestedGpu);
         TaskService task = startService(ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING);
         Notification status = shadowOf(task).getLastForegroundNotification();
         assertEquals(MainActivity.class.getName(),
@@ -143,7 +151,51 @@ public class TaskServiceTest {
         release.countDown();
         awaitCompletion();
         assertNotNull(session.result);
+        assertTrue(session.resultInfo.contains("WebGPU"));
         assertSame(session.result, open().result);
+    }
+
+    @Test public void fallbackUpdatesProgressAndKeepsGpuPreference() throws Exception {
+        fallback = true;
+        session.generate("山峰", 123);
+        assertTrue(entered.await(3, TimeUnit.SECONDS));
+        startService(ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING);
+        ShadowLooper.idleMainLooper();
+        assertEquals("已切换到 CPU", session.message);
+        assertEquals(0, session.percent);
+        release.countDown();
+        awaitCompletion();
+        assertTrue(session.resultInfo.contains("已回退至 CPU"));
+        assertTrue(session.resultInfo.contains("种子 123"));
+        assertTrue(session.preferGpu());
+    }
+
+    @Test public void editingRespectsCpuPreferenceAndCanBeCancelled() throws Exception {
+        session.setPreferGpu(false);
+        session.editing = true;
+        session.source = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888);
+        session.generate("改成水彩", 42);
+        assertTrue(entered.await(3, TimeUnit.SECONDS));
+        assertFalse(requestedGpu);
+        startService(ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING);
+        session.setPreferGpu(true);
+        assertFalse(session.preferGpu());
+        session.cancel();
+        awaitCompletion();
+        assertNull(session.result);
+        assertNull(session.error);
+    }
+
+    @Test public void cpuSelectionDoesNotReportFallback() throws Exception {
+        session.setPreferGpu(false);
+        session.generate("茶杯", 66);
+        assertTrue(entered.await(3, TimeUnit.SECONDS));
+        assertFalse(requestedGpu);
+        startService(ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING);
+        release.countDown();
+        awaitCompletion();
+        assertTrue(session.resultInfo.endsWith("CPU"));
+        assertFalse(session.resultInfo.contains("回退"));
     }
 
     @Test public void progressOldCancelAndTimeoutAreScopedToTheirTasks() {
